@@ -3,9 +3,13 @@ import { defineConfig } from "astro/config";
 
 // 部署路径 base：
 // - GitHub Pages 项目站点（默认）：/first-demo/ → https://h-smiling-m.github.io/first-demo/
-// - 根域名平台（Cloudflare Pages / EdgeOne Pages / 自有域名等）：
-//   在平台的环境变量里加 BASE_PATH=/ ，构建时会自动改成根路径。
-const base = process.env.BASE_PATH || "/first-demo/";
+// - Cloudflare（Workers Builds / Pages）等根域名平台：自动使用 "/"
+//   （也可在平台设置环境变量 BASE_PATH=/ 手动覆盖）
+const isRootHost =
+  process.env.BASE_PATH === "/" ||
+  process.env.WORKERS_CI === "1" ||
+  process.env.CF_PAGES === "1";
+const base = isRootHost ? "/" : process.env.BASE_PATH || "/first-demo/";
 
 export default defineConfig({
   site: process.env.SITE_URL || "https://h-smiling-m.github.io",

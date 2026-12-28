@@ -89,7 +89,7 @@ public/
 
 GitHub Pages 在国内访问不稳定，同一份仓库可以再部署一份到国内能直连的平台，两者互不影响。
 
-**`BASE_PATH` 环境变量**：`astro.config.mjs` 默认 `base = "/first-demo/"`（GitHub Pages 项目站点用）；根域名平台（Cloudflare Pages、EdgeOne Pages 等）在平台里设置环境变量 `BASE_PATH=/`，构建时自动输出根路径链接。
+**`base` 自动判断**：`astro.config.mjs` 默认 `base = "/first-demo/"`（GitHub Pages 项目站点用）；检测到 Cloudflare 构建环境（`WORKERS_CI=1` / `CF_PAGES=1`）或平台里设置了 `BASE_PATH=/` 时，自动切成根路径 `/`。仓库根目录的 `wrangler.jsonc` 供 Cloudflare Workers Builds 部署 `dist/` 静态资源（项目名 `first-demo`）。
 
 ### Cloudflare Pages（免费、免备案、推荐先用）
 
