@@ -324,7 +324,7 @@ void main() {
       this._syncDisplay();
     }
 
-    resize(rawW, rawH, maxDpr = 1.5) {
+    resize(rawW, rawH, maxDpr = 2.0) {
       this._lastRawW = rawW;
       this._lastRawH = rawH;
       this._lastMaxDpr = maxDpr;

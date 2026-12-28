@@ -65,7 +65,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const fineHover = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
       this.inputMode = coarse && !fineHover ? "touch" : "keyboard";
       this.isTouchDevice = this.inputMode === "touch";
-      this._lastFxMaxDpr = this.isTouchDevice ? 1.0 : 1.5;
+      this._lastFxMaxDpr = 2.0;
       this.rotateLocked = false;
       this._rotateLockState = false;
       this._touchUiVisible = false;
@@ -76,7 +76,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.finaleButtonShown = false;
       this.finaleLetterReceived = false;
       this._finaleRippleClock = 0;
-      this.dpr = Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2.0);
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2.0);
 
       if (this.isTouchDevice) {
         document.body.classList.add("is-touch");
@@ -483,8 +483,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (tipEl && chCfg) tipEl.innerHTML = `<strong>本章核心：</strong>${this.getHelpTipText(chCfg)}`;
       }
 
-      const nextDpr = Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2.0);
-      const nextFxMaxDpr = this.isTouchDevice ? 1.0 : 1.5;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2.0);
+      const nextFxMaxDpr = 2.0;
       const needResize = nextDpr !== this.dpr || nextFxMaxDpr !== this._lastFxMaxDpr;
       this._syncRotateGate();
       this._syncTouchUi();
@@ -508,8 +508,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const isCompact = rawW < 860 || rawH < 500;
       this.rawW = rawW;
       this.rawH = rawH;
-      this.dpr = Math.min(window.devicePixelRatio || 1, this.inputMode === "touch" ? 1.5 : 2.0);
-      this._lastFxMaxDpr = this.inputMode === "touch" ? 1.0 : 1.5;
+      // 触屏与桌面一致按最高 2× 渲染：高分屏手机上后处理输出与画布都不再降采样发糊
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+      this._lastFxMaxDpr = 2.0;
 
       if (isCompact) {
         this.viewScale = clamp(Math.min(rawW / 780, rawH / 460), 0.56, 1.0);
@@ -539,10 +540,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       });
     }
 
-    // 触屏设备竖屏时，除封面与长文阅读器外一律锁入「请横屏」门帘并冻结物理
+    // 触屏设备竖屏时，除长文阅读器外一律锁入「请横屏」门帘并冻结物理（封面同样纳入：竖屏下双栏封面排不开）
     _shouldLockPortrait() {
       if (!this.isTouchDevice) return false;
-      if (this.state === "menu" || this.state === "article") return false;
+      if (this.state === "article") return false;
       return window.innerHeight > window.innerWidth;
     }
 
