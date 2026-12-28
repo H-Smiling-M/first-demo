@@ -36,7 +36,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
      * 使用离屏 96×96 画布绘制带水彩着色层的「过去之影」手绘精灵（保留底层墨线与斗篷笔触）。
      * @returns {boolean} true 表示已用贴图绘制，false 表示回退程序化剪影
      */
-    drawTintedTravelerSprite(ctx, x, y, pose, tintColor, alpha, time, tintAlpha = 0.8) {
+    drawTintedTravelerSprite(ctx, x, y, pose, tintColor, alpha, time, tintAlpha = 0.8, skipRunBob = false) {
       if (!this._tintCtx || !this._tintCanvas || !NS.AssetLoader) return false;
       const lingSheet = NS.AssetLoader.getImage("ling_sheet");
       const lingRunSheet = NS.AssetLoader.getImage("ling_run_sheet");
@@ -57,7 +57,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         src = lingRunSheet;
         sx = (Math.floor((runCycle / (Math.PI * 2)) * 8) % 8) * 96;
         sy = 0;
-        runBob = Math.abs(Math.sin(runCycle)) * 2.0;
+        runBob = skipRunBob ? 0 : Math.abs(Math.sin(runCycle)) * 2.0;
       } else if (lingSheet) {
         let row = 0;
         let col = Math.floor((time || 0) / 220) % 6;
@@ -71,7 +71,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         } else if (speedX > 25) {
           row = 1;
           col = Math.floor(runCycle * 0.85) % 6;
-          runBob = Math.abs(Math.sin(runCycle)) * 2.0;
+          runBob = skipRunBob ? 0 : Math.abs(Math.sin(runCycle)) * 2.0;
         }
         sx = col * 96;
         sy = row * 96;
@@ -92,12 +92,71 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       tctx.globalAlpha = 1;
 
       ctx.save();
-      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.globalAlpha *= clamp(alpha, 0, 1);
       ctx.translate(x, y);
       ctx.scale(face, 1);
       ctx.drawImage(this._tintCanvas, 0, 0, 96, 96, -30, -57.5 - runBob, 60, 60);
       ctx.restore();
       return true;
+    }
+
+    _lerpHexColor(hexA, hexB, t) {
+      const u = clamp(t, 0, 1);
+      const parse = (h) => {
+        const clean = h.replace("#", "");
+        return [
+          parseInt(clean.slice(0, 2), 16),
+          parseInt(clean.slice(2, 4), 16),
+          parseInt(clean.slice(4, 6), 16)
+        ];
+      };
+      const [r1, g1, b1] = parse(hexA);
+      const [r2, g2, b2] = parse(hexB);
+      const toHex = (n) => Math.round(n).toString(16).padStart(2, "0");
+      return `#${toHex(lerp(r1, r2, u))}${toHex(lerp(g1, g2, u))}${toHex(lerp(b1, b2, u))}`;
+    }
+
+    _getChapterAmbientTint(g) {
+      const ch = g.currentChapter;
+      const chIdx = g.currentChapterIndex || 0;
+      if (chIdx === 0) {
+        const dawn = clamp((ch && ch.dawnBlend) || 0, 0, 1);
+        return {
+          color: this._lerpHexColor("#4a6a9c", "#ffcf8a", dawn),
+          alpha: lerp(0.17, 0.15, dawn)
+        };
+      }
+      if (chIdx === 1) {
+        return { color: "#f2a868", alpha: 0.16 };
+      }
+      if (chIdx === 2) {
+        const wb = clamp(g.worldBlend || 0, 0, 1);
+        return {
+          color: this._lerpHexColor("#6b8ec4", "#a87ef0", wb),
+          alpha: lerp(0.15, 0.18, wb)
+        };
+      }
+      return { color: "#f0cf92", alpha: 0.14 };
+    }
+
+    // 复用唯一 96×96 离屏画布，为手绘主角叠一层克制的环境反光（保留墨线与水彩笔触，零 GC、零 shadowBlur）
+    _drawAmbientTintedFrame(ctx, src, sx, sy, dx, dy, dw, dh, tintColor, tintAlpha) {
+      if (!this._tintCtx || !this._tintCanvas || !tintColor || tintAlpha <= 0.005) {
+        ctx.drawImage(src, sx, sy, 96, 96, dx, dy, dw, dh);
+        return;
+      }
+      const tctx = this._tintCtx;
+      tctx.globalCompositeOperation = "source-over";
+      tctx.globalAlpha = 1;
+      tctx.clearRect(0, 0, 96, 96);
+      tctx.drawImage(src, sx, sy, 96, 96, 0, 0, 96, 96);
+      tctx.globalCompositeOperation = "source-atop";
+      tctx.globalAlpha = clamp(tintAlpha, 0, 0.35);
+      tctx.fillStyle = tintColor;
+      tctx.fillRect(0, 0, 96, 96);
+      tctx.globalCompositeOperation = "source-over";
+      tctx.globalAlpha = 1;
+      ctx.drawImage(this._tintCanvas, 0, 0, 96, 96, dx, dy, dw, dh);
     }
 
     _ensurePaperPattern(ctx) {
@@ -185,6 +244,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const g = this.game;
       const w = g.width;
       const h = g.height;
+      // 每帧复位基准变换、透明度与混合模式，防止单帧异常导致画布状态泄漏叠影
+      ctx.setTransform(g.dpr * g.viewScale, 0, 0, g.dpr * g.viewScale, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
       if (g.state === "menu") {
         this.drawCoverBackdrop(ctx, time);
         return;
@@ -193,61 +256,75 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       if (!ch || !g.level) return;
 
       ctx.save();
-      // 1. 背景层（全屏，轻柔跟随相机缩放提升沉浸感）
-      if (typeof ch.drawBackground === "function") {
-        ch.drawBackground(this, ctx, time);
+      try {
+        // 1. 背景层（全屏，轻柔跟随相机缩放提升沉浸感）
+        if (typeof ch.drawBackground === "function") {
+          ch.drawBackground(this, ctx, time);
+        }
+
+        // 2. 相机缩放与震屏变换
+        ctx.save();
+        try {
+          const zoom = g.camera.zoom || 1;
+          ctx.translate(w / 2, h / 2);
+          ctx.scale(zoom, zoom);
+          ctx.translate(-w / 2, -h / 2);
+
+          if (g.shakeTime > 0) {
+            const mag = g.shakeIntensity * (g.shakeTime / Math.max(0.01, g.shakeDuration));
+            ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 1.6);
+          }
+
+          // 3. 实时倒影层（湖面 / 海面 / 雨地反光）
+          if (typeof ch.drawReflectionLayer === "function") {
+            ch.drawReflectionLayer(this, ctx, time);
+          }
+
+          // 4. 世界空间渲染
+          ctx.save();
+          try {
+            ctx.translate(-g.camera.x, -g.camera.y);
+
+            if (typeof ch.drawEntities === "function") {
+              ch.drawEntities(this, ctx, time, false);
+            }
+
+            // 通用世界元素：检查点 / 星屑 / 传送门 / 场景内交互 / 小旅人 / 粒子
+            this.drawCheckpoints(ctx, time);
+            this.drawShards(ctx, time);
+            this.drawPortal(ctx, time, false);
+            g.diegetic.drawWorld(ctx, time);
+            this.drawTraveler(ctx, time, false);
+            this.drawRipplesAndParticles(ctx, time);
+          } finally {
+            ctx.restore(); // 退出世界空间
+          }
+
+          // 5. 前景氛围遮罩层（暴雨 / 芦苇 / 萤火）
+          if (typeof ch.drawForeground === "function") {
+            ch.drawForeground(this, ctx, time);
+          }
+        } finally {
+          ctx.restore(); // 退出相机缩放
+        }
+
+        // 6. 屏幕空间：重生暗场起伏 + 绘本纸纹肌理 + 暗角（WebGL2 后处理激活时跳过 2D 暗角防止双重压暗）+ 破茧聚光 + 单句诗意字幕
+        if (g.respawnAnim && g.respawnAnim.active) {
+          const rt = clamp(g.respawnAnim.elapsed / Math.max(0.01, g.respawnAnim.duration), 0, 1);
+          const dip = Math.sin(rt * Math.PI) * 0.32;
+          if (dip > 0.005) {
+            ctx.fillStyle = `rgba(10, 14, 28, ${dip.toFixed(3)})`;
+            ctx.fillRect(0, 0, w, h);
+          }
+        }
+        this.drawPaperGrain(ctx, w, h);
+        if (!(g.postFX && typeof g.postFX.isActive === "function" && g.postFX.isActive())) {
+          this.drawVignette(ctx, w, h, ch.vignetteColor || "rgba(4, 8, 20, 0.44)");
+        }
+        g.diegetic.drawScreenOverlay(ctx, w, h);
+      } finally {
+        ctx.restore();
       }
-
-      // 2. 相机缩放与震屏变换
-      ctx.save();
-      const zoom = g.camera.zoom || 1;
-      ctx.translate(w / 2, h / 2);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-w / 2, -h / 2);
-
-      if (g.shakeTime > 0) {
-        const mag = g.shakeIntensity * (g.shakeTime / Math.max(0.01, g.shakeDuration));
-        ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 1.6);
-      }
-
-      // 3. 实时倒影层（湖面 / 海面 / 雨地反光）
-      if (typeof ch.drawReflectionLayer === "function") {
-        ch.drawReflectionLayer(this, ctx, time);
-      }
-
-      // 4. 世界空间渲染
-      ctx.save();
-      ctx.translate(-g.camera.x, -g.camera.y);
-
-      if (typeof ch.drawEntities === "function") {
-        ch.drawEntities(this, ctx, time, false);
-      }
-
-      // 通用世界元素：检查点 / 星屑 / 传送门 / 场景内交互 / 小旅人 / 粒子
-      this.drawCheckpoints(ctx, time);
-      this.drawShards(ctx, time);
-      this.drawPortal(ctx, time, false);
-      g.diegetic.drawWorld(ctx, time);
-      this.drawTraveler(ctx, time, false);
-      this.drawRipplesAndParticles(ctx, time);
-
-      ctx.restore(); // 退出世界空间
-
-      // 5. 前景氛围遮罩层（暴雨 / 芦苇 / 萤火）
-      if (typeof ch.drawForeground === "function") {
-        ch.drawForeground(this, ctx, time);
-      }
-
-      ctx.restore(); // 退出相机缩放
-
-      // 6. 屏幕空间：绘本纸纹肌理 + 暗角（WebGL2 后处理激活时跳过 2D 暗角防止双重压暗）+ 破茧聚光 + 单句诗意字幕
-      this.drawPaperGrain(ctx, w, h);
-      if (!(g.postFX && typeof g.postFX.isActive === "function" && g.postFX.isActive())) {
-        this.drawVignette(ctx, w, h, ch.vignetteColor || "rgba(4, 8, 20, 0.44)");
-      }
-      g.diegetic.drawScreenOverlay(ctx, w, h);
-
-      ctx.restore();
     }
 
     drawCoverBackdrop(ctx, time) {
@@ -968,14 +1045,18 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           ctx.ellipse(cp.x, cp.y + 1, 28 * pulse, 8.5, 0, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.strokeStyle = "rgba(229, 195, 126, 0.72)";
+          const traitCol = (g.saveData.playerTrait && g.saveData.playerTrait.color) || null;
+          ctx.strokeStyle = traitCol ? traitCol : "rgba(229, 195, 126, 0.72)";
+          ctx.globalAlpha = traitCol ? 0.62 : 1;
           ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.ellipse(cp.x, cp.y + 1, 18, 5.2, 0, 0, Math.PI * 2);
           ctx.stroke();
+          ctx.globalAlpha = 1;
 
           ctx.save();
-          ctx.strokeStyle = "rgba(245, 224, 178, 0.44)";
+          ctx.strokeStyle = traitCol ? traitCol : "rgba(245, 224, 178, 0.44)";
+          ctx.globalAlpha = traitCol ? 0.42 : 1;
           ctx.lineWidth = 1.0;
           ctx.setLineDash([4, 5]);
           ctx.lineDashOffset = -(time * 0.014);
@@ -1317,18 +1398,22 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           const dx = fx - drawSize * 0.5;
           const dy = fy + riseY - drawSize * (312 / 320);
           if (holdImg && holdAlpha > 0.01) {
-            ctx.globalAlpha = clamp(holdAlpha, 0, 1);
+            ctx.save();
+            ctx.globalAlpha *= clamp(holdAlpha, 0, 1);
             ctx.drawImage(holdImg, dx, dy, drawSize, drawSize);
+            ctx.restore();
           }
           if (fadeImg && fadeAlpha > 0.01) {
-            ctx.globalAlpha = clamp(fadeAlpha, 0, 1);
+            ctx.save();
+            ctx.globalAlpha *= clamp(fadeAlpha, 0, 1);
             ctx.drawImage(fadeImg, dx, dy, drawSize, drawSize);
+            ctx.restore();
           }
           ctx.restore();
         } else if (futureAlpha > 0.02) {
           ctx.save();
           ctx.translate(fx, fy);
-          ctx.globalAlpha = futureAlpha;
+          ctx.globalAlpha *= futureAlpha;
           const fGlow = ctx.createRadialGradient(0, -22, 4, 0, -22, 46);
           fGlow.addColorStop(0, "rgba(255, 248, 224, 0.58)");
           fGlow.addColorStop(0.5, "rgba(245, 210, 140, 0.2)");
@@ -1473,7 +1558,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
         ctx.save();
         ctx.strokeStyle = col;
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha *= 0.72;
         ctx.lineWidth = 1.15;
         ctx.setLineDash([5, 6]);
         ctx.lineDashOffset = -(time * 0.018);
@@ -1514,10 +1599,78 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const merged = Boolean((g.currentChapter.id === "ch3" || g.currentChapter.id === "epilogue") && g.saveData.unlockedSkills.merged);
       const inFlow = Boolean(ch.id === "ch1" && ch.isFlowActive && ch.isFlowActive());
       const swinging = Boolean(p.swinging);
+      const isRespawning = Boolean(g.respawnAnim && g.respawnAnim.active);
+      const ra = isRespawning ? g.respawnAnim : null;
+      const rt = isRespawning ? clamp(ra.elapsed / Math.max(0.01, ra.duration), 0, 1) : 0;
+      const isCh1Dashing = Boolean(ch.id === "ch1" && ch.dashTimer > 0 && !isRespawning);
+      const chargeNode = !isRespawning && g.diegetic && g.diegetic.chargingNode && g.diegetic.chargingNode.charge > 0.02
+        ? g.diegetic.chargingNode
+        : null;
+      const chargeRatio = chargeNode ? clamp(chargeNode.charge, 0, 1) : 0;
+      const ambientTint = this._getChapterAmbientTint(g);
 
       // 跨章留痕 #3：第三章通关后脚下柔化星光倒影与呼吸微星（不与倒影通道重复）
-      if (!isReflection && marks.ch3 && p.grounded) {
+      if (!isReflection && !isRespawning && marks.ch3 && p.grounded) {
         this._drawFootStarlight(ctx, p.x, p.y + 3, 1.0, time, false);
+      }
+
+      // 重生飞行期间以渐细水彩星尘丝带取代围巾（防止围巾跨屏拉线）
+      if (isRespawning && !isReflection) {
+        const ribbonPts = [];
+        for (let i = 0; i <= 5; i++) {
+          const u = (i / 5) * rt;
+          const easeU = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+          ribbonPts.push({
+            x: lerp(ra.startX, ra.targetX, easeU),
+            y: lerp(ra.startY, ra.targetY, easeU) - Math.sin(u * Math.PI) * 32 - 20
+          });
+        }
+        this._drawTaperedWatercolorRibbon(
+          ctx,
+          ribbonPts,
+          ["#4e6298", "#9fd4f2", "#ffe4ad"],
+          "#ffe4ad",
+          1.0,
+          4.2 * (1 - rt * 0.45),
+          0.72 * (1 - rt * 0.55)
+        );
+      }
+
+      // 第一章冲刺速度线（世界空间，锐利渐细暖金/清青水彩流线）
+      if (isCh1Dashing && !isReflection) {
+        const ddx = ch.dashDirX || p.facing || 1;
+        const ddy = ch.dashDirY || 0;
+        const dLen = Math.hypot(ddx, ddy) || 1;
+        const ux = ddx / dLen;
+        const uy = ddy / dLen;
+        const px = -uy;
+        const py = ux;
+        const linePalette = ch.homingTarget
+          ? ["#8ef0ff", "#d9fbff"]
+          : ["#ffae6b", "#ffe3a8"];
+        ctx.save();
+        ctx.lineCap = "round";
+        const offsets = [-14, -5, 4, 13];
+        for (let i = 0; i < offsets.length; i++) {
+          const off = offsets[i];
+          const len = i % 2 === 0 ? 44 : 32;
+          const sx = p.x - ux * 10 + px * off;
+          const sy = p.y - 20 - uy * 10 + py * off;
+          const ex = sx - ux * len;
+          const ey = sy - uy * len;
+          const lg = ctx.createLinearGradient(sx, sy, ex, ey);
+          lg.addColorStop(0, linePalette[1]);
+          lg.addColorStop(0.55, linePalette[0]);
+          lg.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.strokeStyle = lg;
+          ctx.globalAlpha = i % 2 === 0 ? 0.72 : 0.48;
+          ctx.lineWidth = i % 2 === 0 ? 2.4 : 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       // 第一章心流残影（优先复用手绘水彩着色残影，缺失回退旧剪影）
@@ -1535,7 +1688,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           );
           if (drewAi) return;
           ctx.save();
-          ctx.globalAlpha = clamp(ai.alpha, 0, 0.55);
+          ctx.globalAlpha *= clamp(ai.alpha, 0, 0.55);
           ctx.fillStyle = ai.color || "#ff9b5e";
           ctx.beginPath();
           ctx.moveTo(ai.x - 9, ai.y - 4);
@@ -1551,8 +1704,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         });
       }
 
-      // 脚底接地接触阴影（仅 !isReflection 且非摆荡态，基于真实实体平台检测）
-      if (!isReflection && !p.swinging) {
+      // 脚底接地接触阴影（仅 !isReflection 且非摆荡/重生态，基于真实实体平台检测）
+      if (!isReflection && !p.swinging && !isRespawning) {
         const gy = this._findGroundBelow(g, p.x, p.y);
         if (gy !== null) {
           const hFrac = clamp((gy - p.y) / 120, 0, 1);
@@ -1568,23 +1721,39 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         }
       }
 
-      // 物理围巾分层：若手绘精灵表已加载，先在世界空间（身体后方）绘制极细柔光曳风流光丝
+      // 物理围巾分层：若手绘精灵表已加载且非重生期间，先在世界空间绘制极细柔光曳风流光丝
       const lingSheet = NS.AssetLoader && typeof NS.AssetLoader.getImage === "function"
         ? NS.AssetLoader.getImage("ling_sheet")
         : null;
       const activeTraitColor = g.previewTraitColor || (g.saveData.playerTrait && g.saveData.playerTrait.color) || null;
       const traitFlash = p.traitFlash || 0;
-      if (lingSheet) {
+      if (lingSheet && !isRespawning) {
         this._drawPhysicsScarf(ctx, g, p, marks, inFlow, isMirror, merged, activeTraitColor, traitFlash, true);
       }
 
       ctx.save();
       ctx.translate(p.x, p.y);
-      // 摆荡物理微倾 / 拥抱温柔前倾 / 奔跑微倾
-      if (swinging && p.tilt) ctx.rotate(p.tilt);
+      if (isRespawning) {
+        ctx.globalAlpha *= rt < 0.3
+          ? lerp(0.65, 0.22, rt / 0.3)
+          : lerp(0.22, 0.96, (rt - 0.3) / 0.7);
+      }
+      // 摆荡物理微倾 / 拥抱温柔前倾 / 冲刺前倾 / 蓄力仰倾 / 奔跑微倾
+      const chargeFace = chargeNode ? (chargeNode.x >= p.x ? 1 : -1) : (p.facing || 1);
+      if (isCh1Dashing) {
+        const ddx = ch.dashDirX || p.facing || 1;
+        const ddy = ch.dashDirY || 0;
+        ctx.rotate(Math.abs(ddy) > 0.2 ? clamp(Math.atan2(ddy, ddx) * 0.32, -0.28, 0.28) : (ddx >= 0 ? 0.16 : -0.16));
+      } else if (swinging && p.tilt) ctx.rotate(p.tilt);
       else if (p.embracing) ctx.rotate(0.14 * (p.facing || 1));
+      else if (chargeNode) ctx.rotate(-chargeFace * 0.07 * chargeRatio);
       else if (!p.sitting && p.runLean) ctx.rotate(p.runLean);
-      ctx.scale(p.scaleX, p.scaleY);
+      if (isCh1Dashing) {
+        const mostlyHoriz = Math.abs(ch.dashDirX || 1) >= Math.abs(ch.dashDirY || 0);
+        ctx.scale(mostlyHoriz ? 1.24 : 1.12, mostlyHoriz ? 0.80 : 0.90);
+      } else {
+        ctx.scale(p.scaleX, p.scaleY);
+      }
 
       // 主角光晕
       const haloR = (merged ? 54 : inFlow ? 48 : 36) + (g.previewTraitColor ? 14 : 0) + traitFlash * 22;
@@ -1605,7 +1774,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       halo.addColorStop(1, "rgba(0,0,0,0)");
       const haloBrightness = typeof ch.getHaloBrightness === "function" ? ch.getHaloBrightness() : 1;
       ctx.save();
-      ctx.globalAlpha = clamp(haloBrightness, 0.38, 1.3);
+      ctx.globalAlpha *= clamp(haloBrightness, 0.38, 1.0);
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(0, -20 + (p.sitting ? 9 : 0), haloR, 0, Math.PI * 2);
@@ -1616,7 +1785,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       if (activeTraitColor && (g.previewTraitColor || traitFlash > 0.05)) {
         ctx.save();
         ctx.strokeStyle = activeTraitColor;
-        ctx.globalAlpha = g.previewTraitColor ? 0.78 + Math.sin(time * 0.008) * 0.18 : traitFlash * 0.9;
+        ctx.globalAlpha *= clamp(g.previewTraitColor ? 0.78 + Math.sin(time * 0.008) * 0.18 : traitFlash * 0.9, 0, 1);
         ctx.lineWidth = g.previewTraitColor ? 2.4 : 2.8;
         ctx.beginPath();
         ctx.arc(0, -20, 26 + (g.previewTraitColor ? Math.sin(time * 0.007) * 3 : (1 - traitFlash) * 16), 0, Math.PI * 2);
@@ -1638,10 +1807,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const runBob = !p.sitting && p.grounded && Math.abs(p.vx) > 25
         ? Math.abs(Math.sin(p.runCycle)) * 2.2
         : 0;
-      const bodyOffsetY = sitY - idleBreath - runBob;
+      const bodyOffsetY = sitY - idleBreath - runBob - chargeRatio * 5.0;
       const riseT = !p.sitting && !p.grounded && p.vy < -80 ? clamp((-p.vy - 80) / 360, 0, 1) : 0;
       const fallT = !p.sitting && !p.grounded && p.vy > 120 ? clamp((p.vy - 120) / 360, 0, 1) : 0;
-      const face = p.facing || 1;
+      const face = chargeNode ? chargeFace : (p.facing || 1);
 
       // 终章灯塔盘膝打坐呼吸光环
       if (p.sitting) {
@@ -1666,17 +1835,32 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
       // 精灵表精准动作状态机：地面奔跑优先使用 8 帧流畅 ling_run_sheet，其余使用 24 帧 ling_sheet
       if (hasLingArt) {
+        const useStardustForm = isRespawning && rt < 0.72;
         const useRun8 = Boolean(
           lingRunSheet &&
+          !isRespawning &&
           !p.sitting && !p.meditating && !p.embracing && !p.embraceCalm &&
           !(p.grounded && p.scaleY < 0.88) &&
           p.grounded && Math.abs(p.vx) > 25
         );
-        if (useRun8) {
+        if (useStardustForm) {
+          this.drawTintedTravelerSprite(ctx, 0, bodyOffsetY, p, "#ffe4ad", 0.9, time, 0.65, true);
+        } else if (useRun8) {
           const runCol = Math.floor((Math.abs(p.runCycle) / (Math.PI * 2)) * 8) % 8; // 与 2π 步频起伏严格锁相
           ctx.save();
           ctx.scale(face, 1);
-          ctx.drawImage(lingRunSheet, runCol * 96, 0, 96, 96, -30, -57.5 + bodyOffsetY, 60, 60);
+          this._drawAmbientTintedFrame(
+            ctx,
+            lingRunSheet,
+            runCol * 96,
+            0,
+            -30,
+            -57.5 + bodyOffsetY,
+            60,
+            60,
+            ambientTint.color,
+            ambientTint.alpha
+          );
           ctx.restore();
         } else if (lingSheet) {
           let row = 0;
@@ -1705,7 +1889,18 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           }
           ctx.save();
           ctx.scale(face, 1);
-          ctx.drawImage(lingSheet, col * 96, row * 96, 96, 96, -30, -57.5 + bodyOffsetY, 60, 60);
+          this._drawAmbientTintedFrame(
+            ctx,
+            lingSheet,
+            col * 96,
+            row * 96,
+            -30,
+            -57.5 + bodyOffsetY,
+            60,
+            60,
+            ambientTint.color,
+            ambientTint.alpha
+          );
           ctx.restore();
         }
       } else {
@@ -1899,13 +2094,32 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this._drawWaxLetter(ctx, p.x + p.facing * 4, p.y - 14 + sitY, p.facing * 0.1, 0.92);
       }
 
-      // 物理飘动围巾（无手绘精灵表时走前景原版粗围巾；有精灵表时已在底层绘制柔光流光丝）
-      if (!lingSheet) {
+      // 地标长按共鸣蓄力：身体四周环绕上升的淡金细椭圆水彩光环流
+      if (chargeNode && !isReflection) {
+        ctx.save();
+        const baseAlpha = ctx.globalAlpha;
+        for (let i = 0; i < 3; i++) {
+          const u = ((time * 0.0014 + i / 3) % 1);
+          const ringY = p.y - 4 - u * 42;
+          const ringRx = 14 + Math.sin(u * Math.PI) * 9 * (0.6 + chargeRatio * 0.4);
+          const ringRy = 3.2 + chargeRatio * 2.2;
+          ctx.strokeStyle = i % 2 === 0 ? "#ffe4a6" : "#fff4d2";
+          ctx.globalAlpha = baseAlpha * chargeRatio * Math.sin(u * Math.PI) * 0.58;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(p.x, ringY, Math.max(0.5, ringRx), Math.max(0.5, ringRy), 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 物理飘动围巾（无手绘精灵表且非重生期间走前景原版粗围巾；有精灵表时已在底层绘制柔光流光丝）
+      if (!lingSheet && !isRespawning) {
         this._drawPhysicsScarf(ctx, g, p, marks, inFlow, isMirror, merged, activeTraitColor, traitFlash, false);
       }
 
-      // 跨章留痕 #2：过第二章后肩旁常驻手绘迷你光灵（平滑跟随滞后，第二章本体光灵存在时避免重复）
-      if (!isReflection && marks.ch2 && ch.id !== "ch2") {
+      // 跨章留痕 #2：过第二章后肩旁常驻手绘迷你光灵（终章天空之镜同步倒映，第二章本体光灵存在时避免重复）
+      if ((!isReflection || ch.id === "epilogue") && marks.ch2 && ch.id !== "ch2") {
         const ox = Number.isFinite(p.companionX) ? p.companionX : p.x - p.facing * 22;
         const oy = Number.isFinite(p.companionY) ? p.companionY : p.y - (p.sitting ? 34 : 44);
         this._drawCompanionMiniSpirit(ctx, ox, oy, 20, time);
@@ -1919,7 +2133,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle);
-      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.globalAlpha *= clamp(alpha, 0, 1);
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(0, -len);
@@ -1937,7 +2151,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(rot);
-      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.globalAlpha *= clamp(alpha, 0, 1);
       ctx.fillStyle = color;
       ctx.beginPath();
       for (let i = 0; i < 8; i++) {
@@ -2013,6 +2227,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         [15, -1, 9.5, 2.1, "#d8c2ff"],
         [1, 4, 11.5, 4.2, "#c2efff"]
       ];
+      const baseAlpha = ctx.globalAlpha;
       for (let i = 0; i < layout.length; i++) {
         const [ox, oy, baseSize, ph, col] = layout[i];
         const pulse = 0.5 + 0.5 * Math.sin(t * 2.2 + ph);
@@ -2022,9 +2237,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (shardImg) {
           const drawSize = baseSize * scale * (0.86 + 0.18 * pulse);
           const drawW = drawSize * (shardImg.naturalWidth / Math.max(1, shardImg.naturalHeight));
-          ctx.globalAlpha = alpha;
+          ctx.globalAlpha = baseAlpha * alpha;
           ctx.drawImage(shardImg, sx - drawW * 0.5, sy - drawSize * 0.5, drawW, drawSize);
         } else {
+          ctx.globalAlpha = baseAlpha;
           this._drawMiniStar(ctx, sx, sy, baseSize * 0.46 * scale * (0.86 + 0.18 * pulse), col, alpha, ph * 0.12);
         }
       }
@@ -2041,6 +2257,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         return colorStops[idx];
       };
       ctx.save();
+      const baseAlpha = ctx.globalAlpha;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       for (let i = 0; i < n - 1; i++) {
@@ -2056,7 +2273,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (glowCol) {
           ctx.strokeStyle = glowCol;
           ctx.lineWidth = lerp(widthStart * 1.9, Math.max(1.2, widthEnd * 2.2), u);
-          ctx.globalAlpha = lerp(0.15, 0.02, u);
+          ctx.globalAlpha = baseAlpha * lerp(0.15, 0.02, u);
           ctx.beginPath();
           ctx.moveTo(p0.x, p0.y);
           ctx.quadraticCurveTo(ctrl.x, ctrl.y, p1.x, p1.y);
@@ -2064,7 +2281,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         }
         ctx.strokeStyle = pickColor(u);
         ctx.lineWidth = lerp(widthStart, widthEnd, u);
-        ctx.globalAlpha = lerp(alphaStart, 0.08, u);
+        ctx.globalAlpha = baseAlpha * lerp(alphaStart, 0.08, u);
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.quadraticCurveTo(ctrl.x, ctrl.y, p1.x, p1.y);
@@ -2119,7 +2336,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       ctx.lineJoin = "round";
       if (glowCol) {
         ctx.save();
-        ctx.globalAlpha = 0.25;
+        ctx.globalAlpha *= 0.25;
         ctx.strokeStyle = glowCol;
         ctx.lineWidth = merged ? 9.5 : 8.0;
         traceScarf();
@@ -2155,7 +2372,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       g.ripples.forEach((rp) => {
         ctx.save();
         ctx.strokeStyle = rp.color || "#f5d28c";
-        ctx.globalAlpha = clamp(rp.alpha, 0, 1);
+        ctx.globalAlpha *= clamp(rp.alpha, 0, 1);
         ctx.lineWidth = rp.lineWidth || 3;
         ctx.beginPath();
         ctx.arc(rp.x, rp.y, Math.max(2, rp.r), 0, Math.PI * 2);
@@ -2170,9 +2387,42 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         } else if (pt.shape === "star4") {
           const tw = 0.55 + 0.45 * Math.sin(time * 0.012 + (pt.phase || 0));
           this._drawMiniStar(ctx, pt.x, pt.y, pt.size * (0.85 + 0.25 * tw), pt.color, a * tw, (pt.phase || 0) * 0.15);
+        } else if (pt.shape === "droplet") {
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(Math.atan2(pt.vy || 0, pt.vx || 1));
+          ctx.globalAlpha *= a * 0.85;
+          ctx.fillStyle = pt.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, Math.max(0.8, pt.size * 1.45), Math.max(0.5, pt.size * 0.62), 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else if (pt.shape === "splashArc") {
+          const prog = 1 - a;
+          const r = Math.max(1.2, pt.size * (0.75 + prog * 1.15));
+          const dir = pt.arcDir >= 0 ? 1 : -1;
+          ctx.save();
+          ctx.strokeStyle = pt.color;
+          ctx.globalAlpha *= a * 0.68;
+          ctx.lineWidth = 1.4 * (0.55 + a * 0.45);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          if (dir > 0) ctx.arc(pt.x, pt.y, r, -Math.PI * 0.55, -Math.PI * 0.05);
+          else ctx.arc(pt.x, pt.y, r, -Math.PI * 0.95, -Math.PI * 0.45);
+          ctx.stroke();
+          ctx.restore();
+        } else if (pt.shape === "dust") {
+          const prog = 1 - a;
+          ctx.save();
+          ctx.globalAlpha *= a * 0.42;
+          ctx.fillStyle = pt.color;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, Math.max(0.8, pt.size * (0.85 + prog * 0.75)), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         } else {
           ctx.save();
-          ctx.globalAlpha = a;
+          ctx.globalAlpha *= a;
           ctx.fillStyle = pt.color;
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);

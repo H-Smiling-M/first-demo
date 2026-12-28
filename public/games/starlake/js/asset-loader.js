@@ -1,7 +1,7 @@
 /* ============================================================================
    绘本分层贴图与精灵表热替换加载器 (js/asset-loader.js)
    ----------------------------------------------------------------------------
-   - 启动时静默探测 assets/art/ 下的 58 个可选绘本美术槽位（已就绪 54 张：远景 / 16 地标 / 2 精灵表 / 18 道具 / 8 终章 / 6 封面与序章）
+   - 启动时静默探测 assets/art/ 下的 60 个可选绘本美术槽位（已就绪 56 张：远景 / 16 地标 / 2 精灵表 / 20 道具与双平台 / 8 终章 / 6 封面与序章）
    - 任何贴图缺失或加载失败均零报错静默回退至程序化绘制
    - 2D Canvas 在 file:// 协议下正常加载本地水彩贴图（WebGL2 后处理会自动降级防污染）
    ============================================================================ */
@@ -50,6 +50,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     // 第三章 & 终章道具与平台
     ch3_stone: "assets/art/ch3_stone.webp",
     ch3_prism: "assets/art/ch3_prism.webp",
+    ch3_prism_real: "assets/art/ch3_prism_real.webp",
+    ch3_prism_mirror: "assets/art/ch3_prism_mirror.webp",
     ch3_barrier: "assets/art/ch3_barrier.webp",
     ch3_rune_gate: "assets/art/ch3_rune_gate.webp",
     star_shard: "assets/art/star_shard.webp",
@@ -159,20 +161,22 @@ window.MirrorStarlake = window.MirrorStarlake || {};
      * 按真实水岸垂直比例 (artWaterRatio) 将无缝远景画精准对齐关卡水面 waterScreenY，
      * 确保与实时倒影层及 WebGL2 uWaterY 折射零错位。
      */
-    drawHorizonBackdrop(ctx, key, cameraX, viewW, viewH, parallax, waterScreenY, artWaterRatio = 0.72, alpha = 1) {
+    drawHorizonBackdrop(ctx, key, cameraX, viewW, viewH, parallax, waterScreenY, artWaterRatio = 0.72, alpha = 1, startX = 0, topY = 0) {
       const img = this.getImage(key);
       if (!img) return false;
       const ratio = Math.max(0.25, Math.min(0.95, Number.isFinite(artWaterRatio) ? artWaterRatio : 0.72));
       const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
-      const minHForSky = waterScreenY / ratio;
+      const minHForSky = (waterScreenY - topY) / ratio;
       const drawH = Math.max(viewH * 0.78, minHForSky + 22);
       const drawW = Math.max(480, Math.round(drawH * aspect));
-      const drawY = Math.round(waterScreenY - drawH * ratio);
+      const drawY = waterScreenY - drawH * ratio;
       const offset = (((cameraX * parallax) % drawW) + drawW) % drawW;
+      let xStart = -offset;
+      while (xStart > startX) xStart -= drawW;
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      for (let x = -offset; x < viewW + drawW; x += drawW) {
+      for (let x = xStart; x < startX + viewW + drawW; x += drawW) {
         ctx.drawImage(img, Math.floor(x), drawY, drawW + 1, Math.ceil(drawH));
       }
       ctx.restore();
@@ -195,7 +199,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         const h = targetHeight;
         const w = h * aspect;
         ctx.save();
-        ctx.globalAlpha = a;
+        ctx.globalAlpha *= a;
         ctx.drawImage(img, x - w * 0.5, y - h, w, h);
         ctx.restore();
       };

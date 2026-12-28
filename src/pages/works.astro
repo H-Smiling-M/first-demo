@@ -6,6 +6,27 @@ import { SITE, url } from "../consts";
 
 const localGame = path.join(process.cwd(), "public", "games", "starlake", "index.html");
 const hasLocalGame = fs.existsSync(localGame);
+const bgmDir = path.join(process.cwd(), "public", "games", "starlake", "assets", "bgm");
+
+// 原声带：与 public/games/starlake/assets/bgm/ 下的母带音轨一一对应，缺文件的曲目自动跳过
+const OST = [
+  { key: "menu", title: "星湖来信", scene: "主题曲 · 封面", mood: "静谧深夜钢琴，轻柔星光弦乐垫", keySig: "D 大调 · 76 BPM" },
+  { key: "prologue_gold", title: "白银圣城", scene: "序章 · 太阳金轮", mood: "温暖室内乐弦乐、竖琴与钟琴星芒", keySig: "D 大调 · 72 BPM" },
+  { key: "prologue_titan", title: "苍穹巨像", scene: "序章 · 诸神黄昏", mood: "深沉低音暗涌、冰冷钟琴与悲剧弦乐", keySig: "D 小调 · 68 BPM" },
+  { key: "prologue_rain", title: "卸甲入雨", scene: "序章 · 坠入雨夜", mood: "克制大提琴轻入雨夜，毡音钢琴过渡", keySig: "D 小调 · 64 BPM" },
+  { key: "ch1_tower", title: "逆流之塔", scene: "第一章 · 冷雨与锈铁", mood: "冷雨、锈铁齿轮压迫脉冲与克制大提琴", keySig: "D 小调 · 96 BPM" },
+  { key: "ch1_dawn", title: "雨止见光", scene: "第一章 · 幕三破晓", mood: "撞破乌云，破晓弦乐铺开", keySig: "D 大调 · 88 BPM" },
+  { key: "ch2_sea", title: "同频之海", scene: "第二章 · 暮海与光灵", mood: "暖橘暮海拨弦、海风吉他与温柔钢琴", keySig: "G 大调 · 84 BPM" },
+  { key: "ch3_lake", title: "镜面星湖", scene: "第三章 · 表里之间", mood: "空灵钟琴、镜面泛音与流动水感垫音", keySig: "D 大调 · 74 BPM" },
+  { key: "ch3_embrace", title: "与影相拥", scene: "第三章 · 幕三山顶", mood: "暖亮弦乐、毡音钢琴与水晶钟琴", keySig: "D 大调 · 62 BPM" },
+  { key: "epilogue", title: "致此刻的信", scene: "终章 · 灯塔下拆信", mood: "极简独奏柔音钢琴，暖大厅尾韵", keySig: "D 大调 · 68 BPM" },
+]
+  .filter((t) => fs.existsSync(path.join(bgmDir, `${t.key}.mp3`)))
+  .map((t, i) => ({
+    ...t,
+    index: String(i + 1).padStart(2, "0"),
+    file: url(`/games/starlake/assets/bgm/${t.key}.mp3`),
+  }));
 ---
 
 <BaseLayout title="作品" description="《星湖来信 · 划痕与潮汐》——一份可以亲手玩到的生日礼物。">
@@ -38,6 +59,9 @@ const hasLocalGame = fs.existsSync(localGame);
 
           <div class="stage-actions">
             <button class="pill-btn" id="fsBtn" type="button">全屏游玩 <span aria-hidden="true">⛶</span></button>
+            {OST.length > 0 && (
+              <a class="pill-btn" href="#ost">原声带 <span aria-hidden="true">♪</span></a>
+            )}
             <a class="pill-btn" href={SITE.gameLink} target="_blank" rel="noopener">在线试玩 <span aria-hidden="true">↗</span></a>
           </div>
         </>
@@ -54,6 +78,52 @@ const hasLocalGame = fs.existsSync(localGame);
       )
     }
   </section>
+
+  {
+    OST.length > 0 && (
+      <section class="wrap ost" id="ost" aria-label="原声带">
+        <div class="section-head">
+          <p class="section-kicker">ORIGINAL SOUNDTRACK</p>
+          <h2 class="section-title">原声带</h2>
+          <p class="ost-desc">全套 {OST.length} 首母带音轨 · 随章节流转 · 点击任意一首试听</p>
+        </div>
+
+        <ol class="ost-list">
+          {OST.map((t) => (
+            <li class="ost-track" data-src={t.file}>
+              <button class="ost-play" type="button" aria-label={`播放《${t.title}》`}>
+                <svg class="ost-svg" viewBox="0 0 24 24" aria-hidden="true">
+                  <path class="icon-play" d="M8 5.4v13.2a1 1 0 0 0 1.54.84l10-6.6a1 1 0 0 0 0-1.68l-10-6.6A1 1 0 0 0 8 5.4z" />
+                  <g class="icon-pause">
+                    <rect x="6.6" y="5" width="3.6" height="14" rx="1.1" />
+                    <rect x="13.8" y="5" width="3.6" height="14" rx="1.1" />
+                  </g>
+                </svg>
+              </button>
+              <span class="ost-index" aria-hidden="true">
+                <span class="ost-num">{t.index}</span>
+                <span class="ost-eq"><i /><i /><i /></span>
+              </span>
+              <div class="ost-info">
+                <div class="ost-title-row">
+                  <h3 class="ost-name">{t.title}</h3>
+                  <span class="ost-scene">{t.scene}</span>
+                </div>
+                <p class="ost-mood">{t.mood}</p>
+              </div>
+              <span class="ost-key">{t.keySig}</span>
+              <span class="ost-time">0:54</span>
+              <span class="ost-progress" aria-hidden="true"><i /></span>
+            </li>
+          ))}
+        </ol>
+
+        <p class="ost-note">
+          音乐与游戏内是同一套母带：游戏里切章、破云、拆信时会做 1.2 秒交叉淡入，右上角「♪ 音景」可随时开关。
+        </p>
+      </section>
+    )
+  }
 </BaseLayout>
 
 <script>
@@ -65,7 +135,7 @@ const hasLocalGame = fs.existsSync(localGame);
       document.exitFullscreen?.();
       return;
     }
-    const req = frame && (frame.requestFullscreen || frame.webkitRequestFullscreen);
+    const req = frame && (frame.requestFullscreen || (frame as any).webkitRequestFullscreen);
     if (!req) {
       window.open(gameUrl, "_blank");
       return;
@@ -79,4 +149,108 @@ const hasLocalGame = fs.existsSync(localGame);
       window.open(gameUrl, "_blank");
     }
   });
+
+  /* ---------- 原声带播放器：单曲互斥、播完自动接下一首 ---------- */
+  const audio = new Audio();
+  audio.preload = "none";
+
+  const tracks = Array.from(document.querySelectorAll<HTMLElement>(".ost-track"));
+  let current: HTMLElement | null = null;
+  let token = 0;
+
+  const nameOf = (li: HTMLElement) => li.querySelector(".ost-name")?.textContent?.trim() ?? "";
+  const fillOf = (li: HTMLElement) => li.querySelector<HTMLElement>(".ost-progress i");
+
+  const paint = (li: HTMLElement | null, playing: boolean) => {
+    if (!li) return;
+    li.classList.toggle("playing", playing);
+    const btn = li.querySelector<HTMLButtonElement>(".ost-play");
+    if (btn) {
+      btn.setAttribute("aria-label", `${playing ? "暂停" : "播放"}《${nameOf(li)}》`);
+      btn.setAttribute("aria-pressed", String(playing));
+    }
+    if (!playing) {
+      const fill = fillOf(li);
+      if (fill) fill.style.transform = "scaleX(0)";
+    }
+  };
+
+  const select = (li: HTMLElement) => {
+    if (current && current !== li) paint(current, false);
+    current = li;
+  };
+
+  const start = async (li: HTMLElement) => {
+    const src = li.dataset.src;
+    if (!src) return;
+    if (current === li && !audio.paused) {
+      audio.pause();
+      return;
+    }
+    const my = ++token;
+    const resume =
+      current === li &&
+      !!audio.src &&
+      audio.currentTime > 0 &&
+      audio.currentTime < (Number.isFinite(audio.duration) ? audio.duration : Infinity);
+    if (!resume) {
+      select(li);
+      audio.src = src;
+    }
+    try {
+      await audio.play();
+      if (my === token) paint(li, true);
+    } catch (e) {
+      if (my === token) paint(li, false);
+    }
+  };
+
+  tracks.forEach((li) => {
+    li.addEventListener("click", () => {
+      void start(li);
+    });
+  });
+
+  audio.addEventListener("play", () => paint(current, true));
+  audio.addEventListener("pause", () => paint(current, false));
+  audio.addEventListener("timeupdate", () => {
+    if (!current) return;
+    const fill = fillOf(current);
+    const d = audio.duration;
+    if (fill && Number.isFinite(d) && d > 0) {
+      fill.style.transform = `scaleX(${Math.min(1, audio.currentTime / d).toFixed(4)})`;
+    }
+  });
+  audio.addEventListener("ended", () => {
+    const ended = current;
+    const i = ended ? tracks.indexOf(ended) : -1;
+    const next = i >= 0 && i + 1 < tracks.length ? tracks[i + 1] : null;
+    if (ended) paint(ended, false);
+    if (next) {
+      void start(next);
+    } else {
+      current = null;
+    }
+  });
+  audio.addEventListener("error", () => paint(current, false));
+
+  // 进游戏画面时停掉原声带，避免两路音乐叠在一起（iframe 同源，可直接监听其内部事件）
+  const gameIframe = frame?.querySelector<HTMLIFrameElement>("iframe");
+  const pauseOst = () => {
+    if (!audio.paused) audio.pause();
+  };
+  const bindGameAudio = () => {
+    try {
+      const doc = gameIframe?.contentDocument;
+      if (doc && !(doc as any).__ostBound) {
+        (doc as any).__ostBound = true;
+        doc.addEventListener("pointerdown", pauseOst, true);
+        doc.addEventListener("keydown", pauseOst, true);
+      }
+    } catch (e) {
+      /* 跨域时忽略 */
+    }
+  };
+  gameIframe?.addEventListener("load", bindGameAudio);
+  bindGameAudio();
 </script>

@@ -25,12 +25,22 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     themeColor: "#f5c27b",
     vignetteColor: "rgba(18, 10, 28, 0.42)",
     touchConfig: { skill1: "摆荡", skill2: "折射", interact: "派发" },
+    _lastInteractLabel: null,
+
+    _syncInteractLabel(label) {
+      if (this._lastInteractLabel === label) return;
+      this._lastInteractLabel = label;
+      const bi = typeof document !== "undefined" ? document.getElementById("btnInteract") : null;
+      if (bi) bi.textContent = label;
+    },
 
     spirit: { x: 100, y: 400, mode: "follow", target: null },
     swingAnchor: null,
     ropeLen: 150,
     waves: [],
     bridgeTiles: [],
+    bridgeChimeRings: [],
+    relayGuide: null,
     shatterDebris: [],
     wishLanterns: Array.from({ length: 22 }, (_, i) => ({
       x: i * 110 + Math.random() * 80,
@@ -243,7 +253,11 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.swingAnchor = null;
       this.waves = [];
       this.bridgeTiles = [];
+      this.bridgeChimeRings = [];
+      this.relayGuide = null;
       this.shatterDebris = [];
+      this._lastInteractLabel = null;
+      this._syncInteractLabel("派发");
       this.spirit = {
         x: engine.player.x + 28,
         y: engine.player.y - 44,
@@ -266,6 +280,11 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         sw.broken = false;
         sw._whispered = false;
       });
+      (level.gates || []).forEach((gate) => {
+        gate.open = false;
+        gate.openProgress = 0;
+        gate.graceTimer = 0;
+      });
       if (engine.currentAct >= 1) {
         engine.saveData.unlockedSkills.tether = true;
         engine.saveData.unlockedSkills.refract = true;
@@ -282,19 +301,36 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             dissolved: false
           });
         }
+        this.bridgeChimeRings = [
+          { id: "br_1", x: 920, y: 392, triggered: false, pulse: 0, chord: [392.0, 493.88, 587.33] },
+          { id: "br_2", x: 1320, y: 386, triggered: false, pulse: 0, chord: [493.88, 587.33, 783.99] },
+          { id: "br_3", x: 1720, y: 392, triggered: false, pulse: 0, chord: [587.33, 783.99, 987.77] }
+        ];
       }
     },
 
     onRespawn(engine) {
       this.swingAnchor = null;
+      this.relayGuide = null;
       this.shatterDebris = [];
+      this._lastInteractLabel = null;
+      this._syncInteractLabel("派发");
       engine.player.swinging = false;
+      (engine.level.gates || []).forEach((gate) => {
+        gate.open = false;
+        gate.openProgress = 0;
+        gate.graceTimer = 0;
+      });
       // 修复光桥落海重生软锁：未抵达对岸时自动重置桥砖并保持领航模式
       if (engine.level && engine.level.isBridgeAct && this.spirit.bridgeActive && !this.spirit.bridgeFinished) {
         this.bridgeTiles.forEach((tile) => {
           tile.lit = false;
           tile.dissolved = false;
           tile.alpha = 0;
+        });
+        (this.bridgeChimeRings || []).forEach((r) => {
+          r.triggered = false;
+          r.pulse = 0;
         });
         this.spirit.mode = "bridge";
         this.spirit.target = null;
@@ -377,18 +413,19 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         return;
       }
 
-      // 副技能：共鸣折射 (F / J)
+      // 副技能：共鸣折射 (F / J) — 放宽原始声波半径至 255，稳稳触及头顶中继点
       if (slot === "skill2" && isDown) {
         if (!engine.saveData.unlockedSkills.refract) return;
         this.waves.push({
           x: p.x,
           y: p.y - 20,
           r: 14,
-          maxR: 185,
-          speed: 520,
+          maxR: 255,
+          speed: 540,
           color: "#f5c27b",
           refracted: false,
-          hitSpirit: false
+          hitSpirit: false,
+          bouncedWalls: []
         });
         engine.sound.playRefractPulse();
         return;
@@ -433,6 +470,38 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           });
         }
       }
+    },
+
+    _triggerBridgeRing(engine, ring) {
+      if (!ring || ring.triggered) return;
+      ring.triggered = true;
+      ring.pulse = 1.0;
+      this.addWarmth(engine, 0.08);
+      if (engine.sound && typeof engine.sound.triggerMusicDuck === "function") {
+        engine.sound.triggerMusicDuck(1.4);
+      }
+      (ring.chord || []).forEach((freq, i) => {
+        setTimeout(() => {
+          if (engine.sound && typeof engine.sound.playSoftPiano === "function") {
+            engine.sound.playSoftPiano(freq, 1.85, 0.064, null, false);
+          }
+          if (engine.sound && typeof engine.sound.playCelesta === "function") {
+            engine.sound.playCelesta(freq * 2, 1.35, 0.022, null, false);
+          }
+        }, i * 75);
+      });
+      for (let i = 0; i < 3; i++) {
+        this.wishLanterns.push({
+          x: ring.x + (i - 1) * 34,
+          y: ring.y - 10 - i * 8,
+          speed: 24 + i * 5,
+          size: i === 1 ? 11.5 : 8.5,
+          phase: i * 1.4,
+          worldRise: true
+        });
+      }
+      engine.ripples.push({ x: ring.x, y: ring.y, r: 16, alpha: 0.96, color: "#ffe4a8", lineWidth: 3.2 });
+      engine.spawnParticles(ring.x, ring.y, 24, "#ffe29e", 4.2, 0.95, true);
     },
 
     _releaseSwing(engine, giveLift) {
@@ -541,7 +610,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             p.x = a.x + (rx / dist) * this.ropeLen;
             p.y = a.y + (ry / dist) * this.ropeLen + 20;
           }
-          p.tilt = clamp(Math.atan2(rx, Math.max(40, ry)) * -0.45, -0.5, 0.5);
+          const targetTilt = clamp(Math.atan2(rx, Math.max(40, ry)) * -0.42 + (vt / 560) * 0.24, -0.58, 0.58);
+          p.tilt = lerp(p.tilt || 0, targetTilt, Math.min(1, dt * 14));
           this.spirit.x = lerp(this.spirit.x, a.x, Math.min(1, rawDt * 18));
           this.spirit.y = lerp(this.spirit.y, a.y, Math.min(1, rawDt * 18));
         }
@@ -642,7 +712,12 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         }
       }
 
-      // 双轨开关与闸门检测
+      // 双轨开关与动态闸门检测（1.4s 余晖缓冲，断线或召回后平滑降回关闭并防夹推离）
+      const nearLandmark = engine.diegetic && typeof engine.diegetic.getNearestResonanceNode === "function"
+        ? engine.diegetic.getNearestResonanceNode(p)
+        : null;
+      this._syncInteractLabel(nearLandmark ? "共鸣" : "派发");
+
       (lvl.spiritSwitches || []).forEach((sw) => {
         sw.active = this.spirit.mode === "dispatch" && Math.hypot(this.spirit.x - sw.x, this.spirit.y - sw.y) < 34;
         if (sw.active && !sw._warmed) {
@@ -653,36 +728,101 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       (lvl.gates || []).forEach((gate) => {
         const linked = (lvl.spiritSwitches || []).find((sw) => sw.targetGate === gate.id);
         const shouldOpen = Boolean(linked && linked.active);
-        if (shouldOpen && !gate.open) {
-          gate.open = true;
-          engine.sound.playGateOpen();
+        if (shouldOpen) {
+          gate.graceTimer = 1.4;
+          if (!gate.open) {
+            gate.open = true;
+            engine.sound.playGateOpen();
+          }
+        } else {
+          gate.graceTimer = Math.max(0, (gate.graceTimer || 0) - dt);
+          if (gate.graceTimer <= 0 && gate.open) {
+            gate.open = false;
+          }
         }
-        gate.openProgress = lerp(gate.openProgress, gate.open ? 1 : 0, Math.min(1, dt * 4.5));
+        gate.openProgress = lerp(gate.openProgress, gate.open ? 1 : 0, Math.min(1, dt * (gate.open ? 4.5 : 2.8)));
+        // 临界防夹推离（即使主角静止站立在门框内也会在重新生效前被轻柔推出）
+        if (gate.openProgress <= 0.75 && p.x + p.w / 2 > gate.x && p.x - p.w / 2 < gate.x + gate.w && p.y > gate.y && p.y - p.h < gate.y + gate.h) {
+          const center = gate.x + gate.w * 0.5;
+          p.x = p.x < center ? gate.x - p.w / 2 - 2 : gate.x + gate.w + p.w / 2 + 2;
+          p.vx = 0;
+        }
       });
 
-      // 共鸣声波 & 光灵二次放大折射击碎「沉默之墙」
+      if (this.relayGuide) {
+        this.relayGuide.age += rawDt;
+        if (this.relayGuide.age >= this.relayGuide.duration) this.relayGuide = null;
+      }
+
+      // 幕三光桥 3 处「潮汐唤灯」节拍互动（起跳触碰或 F/J 声波共鸣）
+      if (lvl.isBridgeAct && this.spirit.bridgeActive && this.bridgeChimeRings.length > 0) {
+        this.bridgeChimeRings.forEach((ring) => {
+          if (ring.pulse > 0) ring.pulse = Math.max(0, ring.pulse - rawDt * 1.4);
+          if (!ring.triggered && Math.hypot(p.x - ring.x, p.y - 20 - ring.y) < 38) {
+            this._triggerBridgeRing(engine, ring);
+          }
+        });
+      }
+
+      // 共鸣声波 & 真·中继点二次放大折射击碎「沉默之墙」
+      const activeRelay = (lvl.spiritSwitches || []).find((sw) => sw.role === "relay" && sw.active);
       for (let i = this.waves.length - 1; i >= 0; i--) {
         const w = this.waves[i];
         w.r += w.speed * dt;
 
-        // 原始声波触及光灵 -> 触发折射放大冲击波！
-        if (!w.refracted && !w.hitSpirit && !w.decorative) {
-          const dSpirit = Math.hypot(this.spirit.x - w.x, this.spirit.y - w.y);
-          if (w.r >= dSpirit - 10) {
+        if (lvl.isBridgeAct && this.spirit.bridgeActive && !w.decorative) {
+          this.bridgeChimeRings.forEach((ring) => {
+            if (!ring.triggered && w.r >= Math.hypot(ring.x - w.x, ring.y - w.y) - 12) {
+              this._triggerBridgeRing(engine, ring);
+            }
+          });
+        }
+
+        // 原始声波触及停驻在 relay 中继点上的光灵 -> 触发可破壁的折射放大波！
+        if (!w.refracted && !w.hitSpirit && !w.decorative && activeRelay) {
+          const dRelay = Math.hypot(activeRelay.x - w.x, activeRelay.y - w.y);
+          if (w.r >= dRelay - 12) {
             w.hitSpirit = true;
             this.waves.push({
-              x: this.spirit.x,
-              y: this.spirit.y,
+              x: activeRelay.x,
+              y: activeRelay.y,
               r: 16,
-              maxR: 285,
+              maxR: 320,
               speed: 620,
               color: "#7be0e8",
               refracted: true
             });
             engine.sound.playRefractBoom();
-            engine.spawnParticles(this.spirit.x, this.spirit.y, 24, "#7be0e8", 4.6, 0.7);
+            engine.spawnParticles(activeRelay.x, activeRelay.y, 24, "#7be0e8", 4.6, 0.7);
             engine.triggerShake(3.6, 0.2);
           }
+        }
+
+        // 未经中继放大的原始声波触及沉默之墙 -> 温和弹开并亮起指向中继点的淡青引导微丝
+        if (!w.refracted && !w.decorative) {
+          if (!w.bouncedWalls) w.bouncedWalls = [];
+          (lvl.silenceWalls || []).forEach((swall) => {
+            if (swall.broken || w.bouncedWalls.includes(swall.id)) return;
+            const cx = swall.x + swall.w / 2;
+            const cy = swall.y + swall.h / 2;
+            const dWall = Math.hypot(cx - w.x, cy - w.y);
+            if (w.r < dWall - 8) return;
+            const hasActiveRelayNear = Boolean(activeRelay && Math.hypot(activeRelay.x - cx, activeRelay.y - cy) <= 320);
+            if (hasActiveRelayNear) return;
+            w.bouncedWalls.push(swall.id);
+            engine.ripples.push({ x: w.x < cx ? swall.x : swall.x + swall.w, y: clamp(w.y, swall.y + 18, swall.y + swall.h - 18), r: 10, alpha: 0.72, color: "#8fd8f0", lineWidth: 2.2 });
+            if (engine.sound && typeof engine.sound.playBarrierBump === "function") engine.sound.playBarrierBump();
+            const nearestRelay = (lvl.spiritSwitches || []).reduce((best, sw) => {
+              if (sw.role !== "relay") return best;
+              const d = Math.hypot(sw.x - cx, sw.y - cy);
+              if (d > 320) return best;
+              if (!best || d < best.d) return { sw, d };
+              return best;
+            }, null);
+            if (nearestRelay) {
+              this.relayGuide = { sx: cx, sy: cy, tx: nearestRelay.sw.x, ty: nearestRelay.sw.y, age: 0, duration: 1.5 };
+            }
+          });
         }
 
         // 只有折射后的光灵波能击碎「沉默之墙」
@@ -737,6 +877,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (p.x + p.w / 2 > gate.x && p.x - p.w / 2 < gate.x + gate.w && p.y > gate.y && p.y - p.h < gate.y + gate.h) {
           if (p.vx > 0) p.x = gate.x - p.w / 2;
           else if (p.vx < 0) p.x = gate.x + gate.w + p.w / 2;
+          else {
+            const center = gate.x + gate.w * 0.5;
+            p.x = p.x < center ? gate.x - p.w / 2 - 2 : gate.x + gate.w + p.w / 2 + 2;
+          }
           p.vx = 0;
         }
       });
@@ -761,7 +905,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           dot: this.spirit.mode === "swing" ? "cyan" : this.spirit.mode === "dispatch" ? "violet" : "",
           text: this.spirit.mode === "swing" ? "光丝摆荡中" : this.spirit.mode === "dispatch" ? `光灵驻守 · 距 ${dist}` : this.spirit.mode === "bridge" ? "光桥展开中" : "光灵相伴"
         },
-        secondary: engine.saveData.unlockedSkills.refract ? { dot: "cyan", text: "共鸣折射 F/J" } : null
+        secondary: engine.saveData.unlockedSkills.refract
+          ? { dot: "cyan", text: engine.inputMode === "touch" ? "共鸣折射" : "共鸣折射 F/J" }
+          : null
       };
     },
 
@@ -783,8 +929,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // 可选绘本视差背景贴图热替换（严格对齐裁切后的 artWaterRatio = 0.6577）
-      const seaScreenY = g.level.seaY - g.camera.y;
+      // 可选绘本视差背景贴图热替换（严格对齐缩放后的海面屏坐标与裁切后 artWaterRatio = 0.6577）
+      const zoom = g.camera.zoom || 1;
+      const seaScreenY = (g.level.seaY - g.camera.y - h * 0.5) * zoom + h * 0.5;
       const usedFar = Boolean(
         NS.AssetLoader && typeof NS.AssetLoader.drawHorizonBackdrop === "function" &&
         NS.AssetLoader.drawHorizonBackdrop(ctx, "ch2_far", g.camera.x, w, h, 0.12, seaScreenY, 0.6577, 0.96)
@@ -934,19 +1081,25 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const h = g.height;
       const seaY = g.level.seaY;
       const seaScreenY = seaY - g.camera.y;
-      if (seaScreenY >= h) return;
+      const zoom = Math.max(0.25, g.camera.zoom || 1);
+      const padX = Math.max(0, (w / zoom - w) * 0.5) + 48;
+      const padBottom = Math.max(0, (h / zoom - h) * 0.5) + 48;
+      const viewLeft = -padX;
+      const viewW = w + padX * 2;
+      const viewBottom = h + padBottom;
+      if (seaScreenY >= viewBottom) return;
 
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, seaScreenY, w, h - seaScreenY);
+      ctx.rect(viewLeft, seaScreenY, viewW, Math.max(1, viewBottom - seaScreenY));
       ctx.clip();
 
-      const waterGrad = ctx.createLinearGradient(0, seaScreenY, 0, h);
+      const waterGrad = ctx.createLinearGradient(0, seaScreenY, 0, viewBottom);
       waterGrad.addColorStop(0, "rgba(116, 62, 74, 0.9)");
       waterGrad.addColorStop(0.5, "rgba(34, 24, 52, 0.96)");
       waterGrad.addColorStop(1, "#0d0c1f");
       ctx.fillStyle = waterGrad;
-      ctx.fillRect(0, seaScreenY, w, h - seaScreenY);
+      ctx.fillRect(viewLeft, seaScreenY, viewW, Math.max(1, viewBottom - seaScreenY));
 
       // 实时倒影世界实体
       ctx.save();
@@ -963,16 +1116,16 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       ctx.strokeStyle = `rgba(255, 248, 236, ${(0.28 + wm * 0.16).toFixed(3)})`;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      for (let x = 0; x <= w; x += 28) {
+      for (let x = viewLeft; x <= viewLeft + viewW; x += 28) {
         const wy = seaScreenY + 3 + Math.sin(x * 0.03 + time * 0.004) * 2.2;
-        if (x === 0) ctx.moveTo(x, wy);
+        if (x === viewLeft) ctx.moveTo(x, wy);
         else ctx.lineTo(x, wy);
       }
       ctx.stroke();
 
       ctx.strokeStyle = `rgba(255, 214, 138, ${(0.18 + wm * 0.36).toFixed(3)})`;
       ctx.lineWidth = 1.6;
-      for (let y = seaScreenY + 10; y < h; y += 11) {
+      for (let y = seaScreenY + 10; y < viewBottom; y += 11) {
         const shift = Math.sin(time * 0.0024 + y * 0.16) * 22;
         const spread = lerp(65, 165, wm);
         ctx.beginPath();
@@ -1158,7 +1311,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.bridgeTiles.forEach((tile) => {
           if (!tile.lit || tile.dissolved) return;
           ctx.save();
-          ctx.globalAlpha = clamp(tile.alpha, 0, 1);
+          ctx.globalAlpha *= clamp(tile.alpha, 0, 1);
           const bob = Math.sin(time * 0.005 + tile.x * 0.03) * 3;
           // 垂落海面的纤细光柱丝
           const beamG = ctx.createLinearGradient(0, tile.y + bob + 6, 0, seaY);
@@ -1372,7 +1525,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         ctx.setLineDash([]);
         ctx.strokeStyle = ringCol;
         ctx.lineWidth = 1.0;
-        ctx.globalAlpha = sw.active ? 0.9 : 0.55;
+        ctx.globalAlpha *= sw.active ? 0.9 : 0.55;
         ctx.strokeRect(-8, -8, 16, 16);
         ctx.rotate(Math.PI * 0.25);
         ctx.strokeRect(-8, -8, 16, 16);
@@ -1393,14 +1546,65 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         ctx.restore();
 
         if (!isReflection && nearDispatch && !sw.active) {
+          const swLabel = g.inputMode === "touch"
+            ? (sw.label || "").replace(/长按\s*E/g, "按住「共鸣」").replace(/按\s*E/g, "点按「派发」")
+            : sw.label;
           ctx.save();
           ctx.font = "400 11.5px 'Noto Serif SC', 'Songti SC', serif";
           ctx.textAlign = "center";
           ctx.fillStyle = "#f5e4bc";
-          ctx.fillText(sw.label, sw.x, sw.y - 30);
+          ctx.fillText(swLabel, sw.x, sw.y - 30);
           ctx.restore();
         }
+        // 中继点激活后，向最近沉默之墙浮现淡青星纹瞄准虚线，清晰传达“声波 -> 中继放大 -> 破壁”
+        if (!isReflection && sw.role === "relay" && sw.active) {
+          const targetWall = (lvl.silenceWalls || []).reduce((best, swall) => {
+            if (swall.broken) return best;
+            const d = Math.hypot(swall.x + swall.w * 0.5 - sw.x, swall.y + swall.h * 0.5 - sw.y);
+            if (d > 320) return best;
+            if (!best || d < best.d) return { swall, d };
+            return best;
+          }, null);
+          if (targetWall) {
+            const wx = targetWall.swall.x + targetWall.swall.w * 0.5;
+            const wy = targetWall.swall.y + targetWall.swall.h * 0.45;
+            ctx.save();
+            ctx.strokeStyle = `rgba(123, 224, 232, ${(0.45 + 0.25 * Math.sin(time * 0.005)).toFixed(3)})`;
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([5, 7]);
+            ctx.lineDashOffset = -(time * 0.025);
+            ctx.beginPath();
+            ctx.moveTo(sw.x, sw.y);
+            ctx.lineTo(wx, wy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+        }
       });
+
+      // 未驻守中继时的淡青引导微丝
+      if (!isReflection && this.relayGuide) {
+        const rg = this.relayGuide;
+        const alpha = clamp(1 - rg.age / rg.duration, 0, 1);
+        const mx = (rg.sx + rg.tx) * 0.5;
+        const my = Math.min(rg.sy, rg.ty) - 42;
+        ctx.save();
+        ctx.globalAlpha *= alpha * 0.85;
+        ctx.strokeStyle = "#8ef0ff";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = -(time * 0.03);
+        ctx.beginPath();
+        ctx.moveTo(rg.sx, rg.sy);
+        ctx.quadraticCurveTo(mx, my, rg.tx, rg.ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(rg.tx, rg.ty, 22 + (1 - alpha) * 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // 复古海港锻铁格栅海闸门（水彩贴图就绪时隐藏旧矩形铁梁/滑轮）
       (lvl.gates || []).forEach((gate) => {
@@ -1465,7 +1669,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
           // 中心青蓝封印菱印（随开启进度渐隐）
           if (curH > 44) {
-            ctx.globalAlpha = clamp(1 - gate.openProgress * 1.4, 0, 1);
+            ctx.globalAlpha *= clamp(1 - gate.openProgress * 1.4, 0, 1);
             const sy = gate.y + curH * 0.5;
             ctx.fillStyle = "#b8f4ff";
             ctx.beginPath();
@@ -1476,6 +1680,18 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             ctx.closePath();
             ctx.fill();
           }
+          }
+        }
+        // 余晖倒计时暖金细条（仅当开关已断开、正在 1.4s 缓冲中时提示）
+        if (!isReflection && gate.open && gate.graceTimer > 0) {
+          const linked = (lvl.spiritSwitches || []).find((sw) => sw.targetGate === gate.id);
+          if (!(linked && linked.active)) {
+            const frac = clamp(gate.graceTimer / 1.4, 0, 1);
+            const bw = 46;
+            ctx.fillStyle = "rgba(18, 24, 38, 0.55)";
+            ctx.fillRect(cx - bw * 0.5, gate.y - 16, bw, 3.5);
+            ctx.fillStyle = "#ffd98c";
+            ctx.fillRect(cx - bw * 0.5, gate.y - 16, bw * frac, 3.5);
           }
         }
         ctx.restore();
@@ -1600,7 +1816,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             const jx = Math.sin(time * 0.01 + cx) * 1.4;
             const alpha = clamp(1 - (dist - 120) / 110, 0, 1) * 0.9;
             ctx.save();
-            ctx.globalAlpha = alpha;
+            ctx.globalAlpha *= alpha;
             ctx.font = "italic 400 12.5px 'Noto Serif SC', 'Songti SC', serif";
             ctx.textAlign = "center";
             ctx.fillStyle = "#e6f2fa";
@@ -1625,7 +1841,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           ctx.save();
           ctx.translate(d.x, d.y);
           ctx.rotate(d.rot);
-          ctx.globalAlpha = a;
+          ctx.globalAlpha *= a;
           ctx.fillStyle = d.color;
           ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
           ctx.lineWidth = 0.9;
@@ -1647,7 +1863,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         const alpha = clamp(1 - waveR / Math.max(1, w.maxR || 1), 0, 1);
         ctx.save();
         ctx.strokeStyle = w.color;
-        ctx.globalAlpha = alpha * 0.9;
+        ctx.globalAlpha *= alpha * 0.9;
         ctx.lineWidth = w.refracted ? 3.8 : 2.5;
         ctx.beginPath();
         ctx.arc(w.x, w.y, waveR, 0, Math.PI * 2);
@@ -1655,9 +1871,21 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         ctx.restore();
       });
 
-      // 连接主角与伴行光灵的光丝（远距派发 > 420px 时出现微颤并转冷紫，表达边界张力）
+      // 连接主角与伴行光灵的光丝（摆荡态以 (p.x, p.y) 为轴按 p.tilt 旋转至抬手锚点；远距派发 > 420px 时出现微颤并转冷紫）
       if (!isReflection) {
-        const dist = Math.hypot(p.x - this.spirit.x, p.y - 18 - this.spirit.y);
+        const face = p.facing || 1;
+        let anchorX = p.x + face * 3;
+        let anchorY = p.y - 24;
+        if (this.swingAnchor) {
+          const tilt = p.tilt || 0;
+          const cosT = Math.cos(tilt);
+          const sinT = Math.sin(tilt);
+          const lx = face * 6;
+          const ly = -33;
+          anchorX = p.x + lx * cosT - ly * sinT;
+          anchorY = p.y + lx * sinT + ly * cosT;
+        }
+        const dist = Math.hypot(anchorX - this.spirit.x, anchorY - this.spirit.y);
         const strained = this.spirit.mode === "dispatch" && dist > 420;
         const t = clamp((dist - 140) / 260, 0, 1);
         const strainT = strained ? clamp((dist - 420) / 140, 0, 1) : 0;
@@ -1668,13 +1896,13 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         ctx.strokeStyle = `rgba(${r}, ${gg}, ${bb}, ${this.swingAnchor ? 0.92 : strained ? 0.82 : 0.62})`;
         ctx.lineWidth = this.swingAnchor ? 2.6 : strained ? 1.9 : 1.7;
         ctx.beginPath();
-        ctx.moveTo(p.x, p.y - 18);
+        ctx.moveTo(anchorX, anchorY);
         if (this.swingAnchor) {
           ctx.lineTo(this.spirit.x, this.spirit.y);
         } else if (strained) {
           const segs = 6;
-          const dx = this.spirit.x - p.x;
-          const dy = this.spirit.y - (p.y - 18);
+          const dx = this.spirit.x - anchorX;
+          const dy = this.spirit.y - anchorY;
           const len = Math.hypot(dx, dy) || 1;
           const nx = -dy / len;
           const ny = dx / len;
@@ -1683,10 +1911,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             const u = seg / segs;
             const edgeFade = Math.sin(u * Math.PI);
             const jitter = Math.sin(time * 0.042 + seg * 2.1) * amp * edgeFade;
-            ctx.lineTo(p.x + dx * u + nx * jitter, p.y - 18 + dy * u + ny * jitter);
+            ctx.lineTo(anchorX + dx * u + nx * jitter, anchorY + dy * u + ny * jitter);
           }
         } else {
-          ctx.quadraticCurveTo((p.x + this.spirit.x) / 2, (p.y + this.spirit.y) / 2 + 12, this.spirit.x, this.spirit.y);
+          ctx.quadraticCurveTo((anchorX + this.spirit.x) / 2, (anchorY + this.spirit.y) / 2 + 12, this.spirit.x, this.spirit.y);
         }
         ctx.stroke();
         ctx.restore();
@@ -1718,12 +1946,54 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       }
       ctx.restore();
 
+      if (!isReflection && lvl.isBridgeAct && this.bridgeChimeRings.length > 0) {
+        this.bridgeChimeRings.forEach((ring) => {
+          const bob = Math.sin(time * 0.0028 + ring.x * 0.01) * 4;
+          const ry = ring.y + bob;
+          const prog = ring.triggered ? 1 - ring.pulse : 0;
+          const alpha = ring.triggered ? clamp(ring.pulse, 0, 1) * 0.85 : 0.72 + Math.sin(time * 0.004 + ring.x) * 0.16;
+          if (alpha <= 0.02) return;
+          ctx.save();
+          ctx.globalAlpha *= alpha;
+          const rr = ring.triggered ? 18 + prog * 28 : 16 + Math.sin(time * 0.0036 + ring.x) * 1.6;
+          ctx.strokeStyle = "#ffe4a8";
+          ctx.lineWidth = ring.triggered ? 2.4 : 1.6;
+          ctx.beginPath();
+          ctx.arc(ring.x, ry, Math.max(1, rr), 0, Math.PI * 2);
+          ctx.stroke();
+          if (!ring.triggered) {
+            ctx.fillStyle = "#fff4d0";
+            ctx.beginPath();
+            ctx.moveTo(ring.x, ry - 5.5);
+            ctx.lineTo(ring.x + 1.8, ry - 1.8);
+            ctx.lineTo(ring.x + 5.5, ry);
+            ctx.lineTo(ring.x + 1.8, ry + 1.8);
+            ctx.lineTo(ring.x, ry + 5.5);
+            ctx.lineTo(ring.x - 1.8, ry + 1.8);
+            ctx.lineTo(ring.x - 5.5, ry);
+            ctx.lineTo(ring.x - 1.8, ry - 1.8);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        });
+      }
+
       if (!isReflection) {
         ctx.save();
         ctx.font = "400 12.5px 'Noto Serif SC', 'Songti SC', serif";
         ctx.textAlign = "center";
         ctx.fillStyle = "rgba(245, 232, 200, 0.82)";
-        (lvl.hints || []).forEach((h) => ctx.fillText(h.text, h.x, h.y));
+        (lvl.hints || []).forEach((h) => {
+          const text = g.inputMode === "touch"
+            ? (h.text || "")
+                .replace(/长按\s*E/g, "按住「共鸣」")
+                .replace(/按\s*E/g, "点按「派发」")
+                .replace(/F\s*\/\s*J/g, "「折射」")
+                .replace(/\bE\b/g, "「派发」")
+            : h.text;
+          ctx.fillText(text, h.x, h.y);
+        });
         ctx.restore();
       }
     },

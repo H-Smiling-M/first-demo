@@ -14,7 +14,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const lerp = (a, b, t) => a + (b - a) * t;
 
-  const RESONANCE_DURATION = 0.8;
+  const RESONANCE_DURATION = 0.55;
   const RESONANCE_RADIUS = 104;
 
   class DiegeticSystem {
@@ -86,6 +86,14 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
     isWatchingLandmark() {
       return Boolean(this.pendingChoiceNode && this.pendingChoiceTimer > 0);
+    }
+
+    skipLandmarkWatch() {
+      if (!this.pendingChoiceNode || this.pendingChoiceTimer <= 0) return false;
+      const pn = this.pendingChoiceNode;
+      this.clearPendingChoice();
+      this.openChoiceOverlay(pn);
+      return true;
     }
 
     clearPendingChoice() {
@@ -293,7 +301,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       overlay.classList.add("visible");
 
       const sceneText = cfg.scene || node.caption || "";
-      this.startTypewriter(sceneEl, sceneText, 44, () => {
+      this.startTypewriter(sceneEl, sceneText, 56, () => {
         if (questionEl && cfg.question) questionEl.style.display = "block";
         rowEl.style.display = "flex";
       });
@@ -398,7 +406,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         echoText.textContent = "";
         if (contBtn) contBtn.style.visibility = "hidden";
         echoBox.style.display = "flex";
-        this.startTypewriter(echoText, opt.echo || "", 38, () => {
+        this.startTypewriter(echoText, opt.echo || "", 48, () => {
           if (contBtn) contBtn.style.visibility = "visible";
         });
       } else {
@@ -680,7 +688,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
       if (node.choiceId) {
         this.pendingChoiceNode = node;
-        this.pendingChoiceTimer = 0.9;
+        this.pendingChoiceTimer = 0.65;
         g.camera.targetZoom = 1.12;
         g.camera.focusBiasX = lerp(node.x, g.player.x, 0.35) - g.player.x;
         g.camera.focusBiasY = lerp(node.y - 46, g.player.y - 20, 0.35) - (g.player.y - 20);
@@ -703,7 +711,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     /* ================= 8 座标志性建筑程序化柔光墨韵绘制 ================= */
-    _drawLandmark(ctx, n, time, near, g) {
+    _drawLandmark(ctx, n, time, near, g, isReflection = false) {
       const t = n.transformProgress || 0;
       const color = n.color || "#f5d28c";
       const x = n.x;
@@ -938,18 +946,19 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           ctx.fill();
           ctx.stroke();
           // 镜面
+          const baseLmAlpha1 = ctx.globalAlpha;
           const mg = ctx.createLinearGradient(x - 20, y - 62, x + 20, y);
           mg.addColorStop(0, t > 0 ? "#8de8ff" : "rgba(182, 168, 226, 0.32)");
           mg.addColorStop(1, t > 0 ? "#ffe3a8" : "rgba(92, 82, 134, 0.25)");
           ctx.fillStyle = mg;
-          ctx.globalAlpha = lerp(0.55, 0.9, t);
+          ctx.globalAlpha = baseLmAlpha1 * lerp(0.55, 0.9, t);
           ctx.beginPath();
           ctx.arc(x, y - 34, 20, Math.PI, 0);
           ctx.lineTo(x + 20, y - 2);
           ctx.lineTo(x - 20, y - 2);
           ctx.closePath();
           ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = baseLmAlpha1;
           // 修补裂纹 -> 银金光丝
           ctx.strokeStyle = t > 0 ? `rgba(255, 240, 198, ${0.4 + t * 0.6})` : "rgba(210, 185, 255, 0.48)";
           ctx.lineWidth = t > 0 ? 1.8 : 1.1;
@@ -978,7 +987,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           if (t > 0.05) {
             ctx.save();
             ctx.translate(x, y - 58);
-            ctx.globalAlpha = t * 0.85;
+            ctx.globalAlpha *= t * 0.85;
             ctx.strokeStyle = "#b8ecff";
             ctx.lineWidth = 1.4;
             ctx.beginPath();
@@ -1004,19 +1013,20 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         case "epilogue_mirror":
         default: {
           // 独立终章：星湖中心的完整星镜圣拱 -> 绽放璀璨星环
+          const baseLmAlpha2 = ctx.globalAlpha;
           const grad = ctx.createLinearGradient(x - 30, y - 92, x + 30, y);
           grad.addColorStop(0, "rgba(255, 232, 168, 0.85)");
           grad.addColorStop(0.5, "rgba(210, 190, 255, 0.65)");
           grad.addColorStop(1, "rgba(138, 228, 255, 0.72)");
           ctx.fillStyle = grad;
-          ctx.globalAlpha = lerp(0.52, 0.92, t);
+          ctx.globalAlpha = baseLmAlpha2 * lerp(0.52, 0.92, t);
           ctx.beginPath();
           ctx.arc(x, y - 46, 26, Math.PI, 0);
           ctx.lineTo(x + 26, y);
           ctx.lineTo(x - 26, y);
           ctx.closePath();
           ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = baseLmAlpha2;
 
           ctx.strokeStyle = "#ffe6b0";
           ctx.lineWidth = 2.0;
@@ -1030,7 +1040,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           // 圣拱星环
           ctx.save();
           ctx.translate(x, y - 56);
-          ctx.globalAlpha = lerp(0.28, 0.9, t);
+          ctx.globalAlpha *= lerp(0.28, 0.9, t);
           ctx.strokeStyle = "#ffe29e";
           ctx.lineWidth = 1.4;
           ctx.beginPath();
@@ -1056,19 +1066,20 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this._drawLandmarkLivingFx(ctx, n.landmarkType, x, y, targetH, t, time);
       }
 
-      // 未共鸣时的柔和呼吸星点提示
-      if (!n.activated || n.repeatable) {
+      // 未共鸣时的柔和呼吸星点提示（倒影通道跳过 UI 指示）
+      if (!isReflection && (!n.activated || n.repeatable)) {
         const dotY = y - (visualH + 14) + Math.sin(time * 0.0032 + x) * 4;
+        ctx.save();
         ctx.fillStyle = color;
-        ctx.globalAlpha = 0.68 + pulse * 0.32;
+        ctx.globalAlpha *= 0.68 + pulse * 0.32;
         ctx.beginPath();
         ctx.arc(x, dotY, 4.2, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
-      ctx.globalAlpha = 1;
 
-      // 靠近时绘制「长按 E 共鸣」提示胶囊 + 蓄力环形进度弧
-      if (near && g.state === "playing") {
+      // 靠近时绘制「长按 E 共鸣」提示胶囊 + 蓄力环形进度弧（倒影通道跳过）
+      if (!isReflection && near && g.state === "playing") {
         const charge = n.charge || 0;
         if (charge > 0.01) {
           const ringCy = y - Math.round(visualH * 0.48);
@@ -1086,7 +1097,13 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           ctx.stroke();
         }
 
-        const tip = charge > 0.02 ? "正在共鸣…" : (n.promptLabel || "长按 E 共鸣");
+        const isTouch = g.inputMode === "touch";
+        const rawTip = n.promptLabel || "长按 E 共鸣";
+        const tip = charge > 0.02
+          ? "正在共鸣…"
+          : isTouch
+            ? rawTip.replace(/长按\s*E\s*共鸣/g, "按住「共鸣」").replace(/长按\s*E/g, "按住「共鸣」")
+            : rawTip;
         ctx.font = "400 12px 'Noto Serif SC', 'Songti SC', serif";
         const tw = ctx.measureText(tip).width + 22;
         const ty = y - (visualH + 34);
@@ -1108,6 +1125,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     _drawLandmarkLivingFx(ctx, type, x, y, targetH, t, time) {
       const safeR = (r) => Math.max(0.5, Number.isFinite(r) ? r : 0.5);
       ctx.save();
+      const baseAlpha = ctx.globalAlpha;
       switch (type) {
         case "ch1_clock": {
           // 钟面缓缓飘散的暖金细沙（锚定于 targetH * 0.64）
@@ -1116,7 +1134,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             const cyc = (time * 0.00045 + i * 0.125) % 1;
             const px = x + Math.sin(time * 0.002 + i * 1.6) * (targetH * 0.08) + cyc * targetH * 0.14;
             const py = cy - cyc * targetH * 0.24;
-            ctx.globalAlpha = t * Math.sin(cyc * Math.PI) * 0.82;
+            ctx.globalAlpha = baseAlpha * t * Math.sin(cyc * Math.PI) * 0.82;
             ctx.fillStyle = i % 2 === 0 ? "#ffe29e" : "#ffae6b";
             ctx.beginPath();
             ctx.arc(px, py, safeR(1.6 + (i % 2) * 0.5), 0, Math.PI * 2);
@@ -1149,7 +1167,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             const bx = x + Math.sin(time * 0.0024 + i * 2.1) * (targetH * 0.22) + (i - 1) * 10;
             const by = baseY - cyc * targetH * 0.36;
             const wing = 2.6 + Math.abs(Math.sin(time * 0.018 + i * 1.9)) * 4.4;
-            ctx.globalAlpha = t * Math.sin(cyc * Math.PI) * 0.90;
+            ctx.globalAlpha = baseAlpha * t * Math.sin(cyc * Math.PI) * 0.90;
             ctx.fillStyle = i % 2 === 0 ? "#ffd98c" : "#ffae6b";
             ctx.beginPath();
             ctx.ellipse(bx - wing * 0.45, by, safeR(wing * 0.55), safeR(2.2), -0.45, 0, Math.PI * 2);
@@ -1186,7 +1204,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
               const pulse = 0.45 + 0.55 * Math.sin(time * 0.0042 + pi * 1.7 + ri * 1.3);
               const rx = x + oxFrac * targetH;
               const ry = y - oyFrac * targetH;
-              ctx.globalAlpha = t * pulse * 0.85;
+              ctx.globalAlpha = baseAlpha * t * pulse * 0.85;
               ctx.strokeStyle = "#ffe29e";
               ctx.lineWidth = 1.4;
               ctx.beginPath();
@@ -1203,7 +1221,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         case "ch3_mirror_arch": {
           // 沿镜拱流淌修补的银金细光丝（y - targetH * 0.25..0.72）
           const archR = targetH * 0.26;
-          ctx.globalAlpha = t * (0.58 + 0.28 * Math.sin(time * 0.004));
+          ctx.globalAlpha = baseAlpha * t * (0.58 + 0.28 * Math.sin(time * 0.004));
           ctx.strokeStyle = "#fff0c8";
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -1224,7 +1242,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           // 圣台上方缓慢公转的双层星轨光环（锚定于 targetH * 0.78）
           const cy = y - targetH * 0.78;
           ctx.translate(x, cy);
-          ctx.globalAlpha = t * 0.78;
+          ctx.globalAlpha = baseAlpha * t * 0.78;
           ctx.strokeStyle = "#ffe29e";
           ctx.lineWidth = 1.3;
           ctx.beginPath();
@@ -1247,6 +1265,13 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           break;
       }
       ctx.restore();
+    }
+
+    drawLandmarksReflection(ctx, time) {
+      const g = this.game;
+      this.storyNodes.forEach((n) => {
+        this._drawLandmark(ctx, n, time, false, g, true);
+      });
     }
 
     drawWorld(ctx, time) {
@@ -1284,7 +1309,18 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         const bx = 0;
         const by = -78 - Math.sin(time * 0.006) * 4;
         ctx.font = "600 14px 'Noto Serif SC', 'Songti SC', serif";
-        const keyText = c.keyLabel;
+        const isTouch = g.inputMode === "touch";
+        let keyText = c.keyLabel;
+        if (isTouch) {
+          const tc = (g.currentChapter && g.currentChapter.touchConfig) || {};
+          const slot0 = Array.isArray(c.slots) ? c.slots[0] : null;
+          if (c.skill === "dash") keyText = `点按「${tc.skill1 || "冲刺"}」`;
+          else if (c.skill === "tether") keyText = `按住「${tc.skill1 || "摆荡"}」`;
+          else if (c.skill === "refract") keyText = `点按「${tc.skill2 || "折射"}」`;
+          else if (c.skill === "flip") keyText = `点按「${tc.skill1 || "翻转"}」`;
+          else if (slot0 === "skill2") keyText = `点按「${tc.skill2 || "副技能"}」`;
+          else keyText = `点按「${tc.skill1 || "主技能"}」`;
+        }
         const kw = Math.max(88, ctx.measureText(keyText).width + 28);
 
         ctx.fillStyle = "rgba(13, 17, 31, 0.86)";
@@ -1300,7 +1336,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
         ctx.fillStyle = "#f3ece0";
         ctx.font = "400 12.5px 'Noto Serif SC', 'Songti SC', serif";
-        ctx.fillText(c.prompt || `按下破茧 · ${c.skillName}`, bx, by - 28);
+        const promptText = isTouch
+          ? (c.prompt ? c.prompt.replace(/按下破茧/g, "轻触破茧") : `轻触破茧 · ${c.skillName}`)
+          : (c.prompt || `按下破茧 · ${c.skillName}`);
+        ctx.fillText(promptText, bx, by - 28);
         ctx.restore();
       }
     }

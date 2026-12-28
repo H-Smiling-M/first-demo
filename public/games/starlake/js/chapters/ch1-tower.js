@@ -19,9 +19,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
   const DASH_DURATION = 0.16;
   const HOMING_DASH_DURATION = 0.38;
   const DASH_BUFFER_TIME = 0.08;
-  const LOCK_RANGE = 240;
+  const LOCK_RANGE = 175;
   const CRYSTAL_BOUNCE_VY = -685;
   const CRUMBLE_DELAY = 0.6;
+  const FLOW_CRUMBLE_DELAY = 0.95;
   const CRUMBLE_RESPAWN = 2.6;
   const CRYSTAL_RESPAWN = 2.1;
 
@@ -66,6 +67,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     _lightningTimer: 5.5,
     tideY: 740,
     tideStarted: false,
+    _tideCurrentSpeed: 36,
     dawnBlend: 0,
 
     isFlowActive() {
@@ -285,6 +287,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.afterimages = [];
       this.tideY = level.tideStartY || 740;
       this.tideStarted = false;
+      this._tideCurrentSpeed = level.tideSpeed || 36;
       this.dawnBlend = 0;
       this.dawnZoomTimer = 0;
       this._mudSquishTimer = 0;
@@ -298,6 +301,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           pl.crumbleState = "solid"; // solid | shaking | broken
           pl.timer = 0;
           pl.broken = false;
+          pl.flowStabilized = false;
         }
       });
       (level.crackBarriers || []).forEach((b) => {
@@ -314,11 +318,17 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.lockedCrystal = null;
       this.homingTarget = null;
       this.shatterDebris = [];
+      this.dashCooldown = 0;
+      this.afterimages = [];
+      this.flowCombo = 0;
+      this.flowTimer = 0;
+      if (engine && typeof engine.updateHUD === "function") engine.updateHUD();
       (engine.level.platforms || []).forEach((pl) => {
         if (pl.style === "crumble") {
           pl.crumbleState = "solid";
           pl.timer = 0;
           pl.broken = false;
+          pl.flowStabilized = false;
         }
       });
       (engine.level.dashCrystals || []).forEach((c) => {
@@ -329,6 +339,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         const cp = engine.activeCheckpoint || engine.level.spawn;
         this.tideY = cp.y + 290;
         this.tideStarted = cp.x > 360;
+        this._tideCurrentSpeed = engine.level.tideSpeed || 36;
       }
     },
 
@@ -350,10 +361,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         const dy = c.y - (p.y - 20);
         const d = Math.hypot(dx, dy);
         if (d >= LOCK_RANGE) return;
-        let score = d;
-        // 优先锁定前方或上方晶核，对身后晶核加惩罚避免连冲误锁回头
-        if (dx * dir < -24) score += 140;
-        if (dy < 16) score -= 22;
+        // 严格限定前方或斜上方弧区：拒绝身后与正脚底，同时保留前方连冲弹升弧顶锁星顺畅度
+        if (dx * dir < -18) return;
+        if (dy > 175 || (dy > 95 && Math.abs(dx) < dy * 0.55)) return;
+        const score = d + (dy < 16 ? -18 : 0);
         if (score < bestScore) {
           bestScore = score;
           best = c;
@@ -527,18 +538,20 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         }
       }
 
-      // 0.6s 连锁塌陷铁板更新
+      // 0.6s 连锁塌陷铁板更新（心流余烬可稳固延长至 0.95s）
       (lvl.platforms || []).forEach((pl) => {
         if (pl.style !== "crumble") return;
         if (pl.crumbleState === "shaking") {
           pl.timer += dt;
+          const delay = pl.flowStabilized ? FLOW_CRUMBLE_DELAY : CRUMBLE_DELAY;
           if (Math.random() < 0.32) {
-            engine.spawnParticles(pl.x + Math.random() * pl.w, pl.y + 8, 1, "#ffae66", 1.8, 0.32);
+            engine.spawnParticles(pl.x + Math.random() * pl.w, pl.y + 8, 1, pl.flowStabilized ? "#ffcb78" : "#ffae66", 1.8, 0.32);
           }
-          if (pl.timer >= CRUMBLE_DELAY) {
+          if (pl.timer >= delay) {
             pl.crumbleState = "broken";
             pl.broken = true;
             pl.timer = 0;
+            pl.flowStabilized = false;
             engine.sound.playPlateCrumble();
             engine.spawnParticles(pl.x + pl.w / 2, pl.y + 8, 14, "#7d889e", 3.4, 0.55);
           }
@@ -547,6 +560,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           if (pl.timer >= CRUMBLE_RESPAWN) {
             pl.crumbleState = "solid";
             pl.broken = false;
+            pl.flowStabilized = false;
             pl.timer = 0;
           }
         }
@@ -614,14 +628,20 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (d.life <= 0) this.shatterDebris.splice(i, 1);
       }
 
-      // 第三幕暗潮上涨
+      // 第三幕暗潮：自适应弹性追逐（远离提速至 92 px/s 紧迫追近，贴近回落至 34 px/s 防突发秒杀）
       let tideIntensity = 0;
       if (lvl.isTideAct) {
         if (p.x > 360) this.tideStarted = true;
-        if (this.tideStarted && this.dawnBlend < 0.3) {
-          this.tideY -= lvl.tideSpeed * dt;
-        }
         const dist = this.tideY - p.y;
+        if (this.tideStarted && this.dawnBlend < 0.3) {
+          const targetSpeed = dist > 270
+            ? 92
+            : dist < 130
+            ? 34
+            : lerp(34, 92, (dist - 130) / 140);
+          this._tideCurrentSpeed = lerp(this._tideCurrentSpeed || 36, targetSpeed, Math.min(1, rawDt * 3.5));
+          this.tideY -= this._tideCurrentSpeed * dt;
+        }
         tideIntensity = clamp(1 - dist / 420, 0, 1);
         if (lvl.portal && lvl.portal.ready) {
           this.dawnBlend = lerp(this.dawnBlend, 1, rawDt * 1.4);
@@ -645,6 +665,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     onLand(engine, plat) {
       if (plat.style === "crumble" && plat.crumbleState === "solid") {
         plat.crumbleState = "shaking";
+        plat.flowStabilized = this.isFlowActive();
         plat.timer = 0;
       }
     },
@@ -653,17 +674,21 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const p = engine.player;
       if (p.grounded && p.standingPlatform && p.standingPlatform.style === "crumble" && p.standingPlatform.crumbleState === "solid") {
         p.standingPlatform.crumbleState = "shaking";
+        p.standingPlatform.flowStabilized = this.isFlowActive();
         p.standingPlatform.timer = 0;
       }
     },
 
     resolveCollisionsX(engine, p) {
       const lvl = engine.level;
+      const flowDash = this.dashTimer > 0 && this.isFlowActive();
+      const leadL = flowDash && (p.vx < 0 || this.dashDirX < 0) ? 14 : 0;
+      const leadR = flowDash && (p.vx > 0 || this.dashDirX > 0) ? 14 : 0;
       (lvl.crackBarriers || []).forEach((b) => {
         if (b.broken) return;
         const overlap =
-          p.x + p.w / 2 > b.x &&
-          p.x - p.w / 2 < b.x + b.w &&
+          p.x + p.w / 2 + leadR > b.x &&
+          p.x - p.w / 2 - leadL < b.x + b.w &&
           p.y > b.y &&
           p.y - p.h < b.y + b.h;
         if (!overlap) return;
@@ -702,6 +727,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           }
           engine.spawnParticles(cx, cy, b.isSummit ? 65 : 32, b.isSummit ? "#ffd88e" : "#ff8b5e", 6.2, 0.9);
           engine.ripples.push({ x: cx, y: cy, r: 16, alpha: 1, color: b.isSummit ? "#ffd88e" : "#ff9b5e", lineWidth: 4 });
+          if (flowDash) {
+            engine.ripples.push({ x: cx, y: cy, r: 22, alpha: 0.92, color: "#ffd28c", lineWidth: 5.2 });
+            engine.spawnParticles(cx, cy, 14, "#ffae6b", 7.0, 0.68, true);
+          }
           if (b.isSummit && lvl.portal) {
             lvl.portal.ready = true;
             this.dawnZoomTimer = 2.4;
@@ -1139,6 +1168,16 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         );
         if (drewBridgeArt) {
           if (isCrumble && pl.crumbleState === "shaking") {
+            if (pl.flowStabilized) {
+              const emberG = ctx.createLinearGradient(pl.x, 0, pl.x + pl.w, 0);
+              emberG.addColorStop(0, "rgba(255, 188, 102, 0)");
+              emberG.addColorStop(0.2, "rgba(255, 198, 114, 0.72)");
+              emberG.addColorStop(0.5, "rgba(255, 234, 176, 0.88)");
+              emberG.addColorStop(0.8, "rgba(255, 198, 114, 0.72)");
+              emberG.addColorStop(1, "rgba(255, 188, 102, 0)");
+              ctx.fillStyle = emberG;
+              ctx.fillRect(pl.x, pl.y - 1.5, pl.w, 4);
+            }
             // 密集飘落锈火星屑替代红矩形遮罩
             for (let fi = 0; fi < 7; fi++) {
               const cyc = (time * 0.0038 + fi * 0.143 + pl.x * 0.01) % 1;

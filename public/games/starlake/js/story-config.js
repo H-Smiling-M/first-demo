@@ -290,11 +290,11 @@ window.MirrorStarlake.STORY_CONFIG = {
 
   // 第三章背景成对「同位翻转显影」心声（统一缓速视差，同步保留兼容数组）
   floatingPairs: [
-    { noise: "如果那个阴天没有说改天", mirror: "选择的代价，我认" },
-    { noise: "把凉透的旧事再嚼一遍", mirror: "不必为过去的自己哀鸣" },
-    { noise: "万一明天又滑向偏航呢", mirror: "不必为未来的自己担忧" },
-    { noise: "那时候的我实在太紧绷了", mirror: "往后学着平静一点、自然一点" },
-    { noise: "习惯了向遥远的繁星许愿", mirror: "先稳稳接住眼前的这一步" }
+    { noise: "改天吧", mirror: "就是今天" },
+    { noise: "等放晴", mirror: "有云也好" },
+    { noise: "再算一遍", mirror: "先迈一步" },
+    { noise: "来日方长", mirror: "潮水已退" },
+    { noise: "如果那天", mirror: "此刻算数" }
   ],
 
   // 第四幕「自我塑形」预设词

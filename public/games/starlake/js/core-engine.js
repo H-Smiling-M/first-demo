@@ -60,10 +60,12 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.viewScale = 1.0;
       this.rawW = window.innerWidth;
       this.rawH = window.innerHeight;
-      // 真实触控能力（不含“窄窗口桌面”）：以指针是否 coarse 为主，避免桌面 Chrome 误判
-      this.isTouchDevice =
-        (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
-        ("ontouchstart" in window && navigator.maxTouchPoints > 0);
+      // 智能输入模式检测：触屏 Windows 笔记本（同时具备 hover + fine pointer）默认走键鼠，运行时按实际输入实时切换
+      const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+      const fineHover = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+      this.inputMode = coarse && !fineHover ? "touch" : "keyboard";
+      this.isTouchDevice = this.inputMode === "touch";
+      this._lastFxMaxDpr = this.isTouchDevice ? 1.0 : 1.5;
       this.rotateLocked = false;
       this._rotateLockState = false;
       this._touchUiVisible = false;
@@ -74,7 +76,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.finaleButtonShown = false;
       this.finaleLetterReceived = false;
       this._finaleRippleClock = 0;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2.0);
 
       if (this.isTouchDevice) {
         document.body.classList.add("is-touch");
@@ -119,6 +121,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.bumpCooldown = 0;
       this._skidDustCooldown = 0;
       this._emberTick = 0;
+      this._shardGuidePingTimer = 0;
       this._chapterTargetZoom = null;
       this.activeCheckpoint = null;
       this.respawnAnim = { active: false, elapsed: 0, duration: 0.3, startX: 0, startY: 0, targetX: 0, targetY: 0 };
@@ -165,6 +168,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.slowMoTimer = 0;
       this.slowMoScale = 1;
       this.cocoonTimeScale = 1;
+      this._shardGuidePingTimer = 0;
       this._chapterTargetZoom = null;
       this.isMirrorWorld = false;
       this.worldBlend = 0;
@@ -188,6 +192,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.player = {
         x: spawnX,
         y: spawnY,
+        prevX: spawnX,
+        prevY: spawnY,
         vx: 0,
         vy: 0,
         w: 22,
@@ -210,14 +216,23 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         scaleX: 1,
         scaleY: 1,
         traitFlash: 0,
+        emberRunTimer: 0,
+        companionGuiding: false,
         companionX: spawnX - 22,
         companionY: spawnY - 44,
         scarf: Array.from({ length: 7 }, () => ({ x: spawnX, y: spawnY - 28 }))
       };
 
+      let initCamY = spawnY - this.height * 0.56;
+      if (this.level.camMaxY !== undefined) initCamY = Math.min(this.level.camMaxY, initCamY);
+      if (this.level.camMinY !== undefined) initCamY = Math.max(this.level.camMinY, initCamY);
       this.camera = {
         x: Math.max(-120, spawnX - this.width * 0.34),
-        y: spawnY - this.height * 0.56,
+        y: initCamY,
+        prevX: Math.max(-120, spawnX - this.width * 0.34),
+        prevY: initCamY,
+        prevZoom: 1,
+        anchorY: spawnY,
         zoom: 1,
         targetZoom: 1,
         lookX: 44,
@@ -235,6 +250,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.updateTouchLabels();
       this.updateHUD();
       this.wakeHUD();
+      this._snapRenderPrev();
 
       if (showCurtain) {
         const actInfo = chCfg.acts[this.currentAct];
@@ -265,6 +281,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.updateHUD();
       this.wakeHUD();
       this.resize();
+      this._snapRenderPrev();
       this._focusGameSurface();
     }
 
@@ -314,7 +331,6 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const resetBtn = document.getElementById("resetSaveBtn");
       const marksRow = document.getElementById("startMarksRow");
       const grid = document.getElementById("chapterGrid");
-      const demoBtn = document.getElementById("demoUnlockBtn");
       const s = this.saveData;
       const cfg = NS.STORY_CONFIG;
 
@@ -342,8 +358,6 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         <span class="meta-pill">✧ 拾遗 ${s.insights.length}</span>
       `;
 
-      demoBtn.textContent = s.demoUnlockAll ? "✓ 全章试玩已开" : "试玩全章";
-
       // 节点 0：序章电影短片条目
       const prologueNodeHTML = `
         <div class="timeline-node node-prologue unlocked" style="--node-color:#e8d4a6;">
@@ -365,9 +379,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       // 节点 1–4：前三章 + 独立终章
       const chapterNodesHTML = cfg.chapters
         .map((ch, cIdx) => {
-          const chUnlocked = s.demoUnlockAll || cIdx <= s.maxUnlockedChapter;
+          const chUnlocked = cIdx <= s.maxUnlockedChapter;
           const isDone = Boolean(m[ch.id]);
-          const maxAct = s.demoUnlockAll ? ch.acts.length - 1 : cIdx < s.maxUnlockedChapter ? ch.acts.length - 1 : s.maxUnlockedActs[cIdx] || 0;
+          const maxAct = cIdx < s.maxUnlockedChapter ? ch.acts.length - 1 : s.maxUnlockedActs[cIdx] || 0;
           const isEpi = Boolean(ch.isEpilogue);
           const accent = ch.accent || "#f5d28c";
 
@@ -439,19 +453,79 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       }
     }
 
-    resize() {
+    _snapRenderPrev() {
+      if (this.player) {
+        this.player.prevX = this.player.x;
+        this.player.prevY = this.player.y;
+      }
+      if (this.camera) {
+        this.camera.prevX = this.camera.x;
+        this.camera.prevY = this.camera.y;
+        this.camera.prevZoom = this.camera.zoom || 1;
+      }
+    }
+
+    setInputMode(mode) {
+      if (mode !== "touch" && mode !== "keyboard") return;
+      if (mode === this.inputMode) return;
+      this.inputMode = mode;
+      this.isTouchDevice = mode === "touch";
+      document.body.classList.toggle("is-touch", this.isTouchDevice);
+
+      const curtainBtn = document.getElementById("curtainContinueBtn");
+      if (curtainBtn) curtainBtn.textContent = this.isTouchDevice ? "点击画面继续旅程 →" : "按 Space / Enter 或点击继续 →";
+      const choiceContBtn = document.getElementById("choiceContinueBtn");
+      if (choiceContBtn) choiceContBtn.textContent = this.isTouchDevice ? "点击继续前行 →" : "按 Space / Enter 继续 →";
+
+      if (this.state === "help") {
+        const chCfg = NS.STORY_CONFIG.chapters[this.currentChapterIndex];
+        const tipEl = document.getElementById("helpChapterTip");
+        if (tipEl && chCfg) tipEl.innerHTML = `<strong>本章核心：</strong>${this.getHelpTipText(chCfg)}`;
+      }
+
+      const nextDpr = Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2.0);
+      const nextFxMaxDpr = this.isTouchDevice ? 1.0 : 1.5;
+      const needResize = nextDpr !== this.dpr || nextFxMaxDpr !== this._lastFxMaxDpr;
+      this._syncRotateGate();
+      this._syncTouchUi();
+      if (needResize) {
+        this.dpr = nextDpr;
+        this._lastFxMaxDpr = nextFxMaxDpr;
+        this.resize(true);
+      }
+    }
+
+    resize(force = false) {
+      const ae = document.activeElement;
+      const typingInField = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
+      if (!force && this.inputMode === "touch" && typingInField) {
+        this._syncRotateGate();
+        return;
+      }
+
       const rawW = window.innerWidth;
       const rawH = window.innerHeight;
       const isCompact = rawW < 860 || rawH < 500;
       this.rawW = rawW;
       this.rawH = rawH;
-      this.viewScale = isCompact ? clamp(Math.min(rawW / 780, rawH / 460), 0.56, 1.0) : 1.0;
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.inputMode === "touch" ? 1.5 : 2.0);
+      this._lastFxMaxDpr = this.inputMode === "touch" ? 1.0 : 1.5;
+
+      if (isCompact) {
+        this.viewScale = clamp(Math.min(rawW / 780, rawH / 460), 0.56, 1.0);
+      } else if (rawH > 820) {
+        const scaleByH = clamp(rawH / 760, 1.0, 1.65);
+        const maxScaleByW = Math.max(1.0, rawW / 980);
+        this.viewScale = Math.min(scaleByH, maxScaleByW);
+      } else {
+        this.viewScale = 1.0;
+      }
       this.width = rawW / this.viewScale;
       this.height = rawH / this.viewScale;
       this.canvas.width = Math.floor(rawW * this.dpr);
       this.canvas.height = Math.floor(rawH * this.dpr);
       this.ctx.setTransform(this.dpr * this.viewScale, 0, 0, this.dpr * this.viewScale, 0, 0);
-      if (this.postFX) this.postFX.resize(this.rawW, this.rawH);
+      if (this.postFX) this.postFX.resize(this.rawW, this.rawH, this._lastFxMaxDpr);
       this._syncRotateGate();
       this._syncTouchUi();
     }
@@ -487,11 +561,11 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this._syncTouchUi();
     }
 
-    // 触控按键显隐的唯一真源：仅游玩态且非竖屏门帘时出现（暂停/对话/演出/指南自动收起）
+    // 触控按键显隐的唯一真源：仅游玩态、实际处于触控模式且非竖屏门帘时出现（杜绝桌面窄窗/iframe 误弹）
     _syncTouchUi() {
       const el = document.getElementById("touchControls");
       if (!el) return;
-      const wantTouch = this.isTouchDevice || this.rawW < 860;
+      const wantTouch = this.inputMode === "touch";
       const show = this.state === "playing" && wantTouch && !this.rotateLocked;
       if (show === this._touchUiVisible) return;
       this._touchUiVisible = show;
@@ -501,7 +575,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
     /* ================= 输入绑定（含 E 键短按/长按零延迟防冲突） ================= */
     _handleSkillPress(slot) {
-      if (this.state !== "playing") return;
+      if (this.state !== "playing" || this.respawnAnim.active) return;
       if (this.diegetic && this.diegetic.isWatchingLandmark()) return;
       this.sound.init();
       // 若处于破茧子弹时间且按键匹配，破茧后立即顺势打出该技能！
@@ -512,6 +586,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     _handleSkillRelease(slot) {
+      if (this.respawnAnim.active) return;
       if (this.diegetic && this.diegetic.isWatchingLandmark()) return;
       if (typeof this.currentChapter.onSkillAction === "function") {
         this.currentChapter.onSkillAction(this, slot, false);
@@ -519,7 +594,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     _handleInteractDown() {
-      if (this.state !== "playing") return;
+      if (this.state !== "playing" || this.respawnAnim.active) return;
       if (this.diegetic && this.diegetic.isWatchingLandmark()) return;
       this.sound.init();
       // 靠近标志性建筑时恢复长按 E 0.8s 蓄力共鸣；范围外立即零延迟触发章内指令（二章派发光灵 / 三章里世界击碎影怪）
@@ -545,6 +620,10 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       };
       window.addEventListener("pointerdown", unlockOnce, { once: true, passive: true });
       window.addEventListener("keydown", unlockOnce, { once: true, passive: true });
+      window.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "touch") this.setInputMode("touch");
+        else if (e.pointerType === "mouse") this.setInputMode("keyboard");
+      }, { passive: true });
 
       const hud = document.getElementById("hud");
       hud.addEventListener("mouseenter", () => {
@@ -558,14 +637,21 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       hud.addEventListener("pointerdown", () => {
         this.wakeHUD();
       });
+      // 顶部 HUD 按钮点击后主动失焦，防止焦点滞留干扰 Space / Enter 游玩
+      hud.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("button") : null;
+        if (btn && typeof btn.blur === "function") btn.blur();
+      });
 
       this.canvas.addEventListener("pointerdown", () => {
         if (this.state !== "article") this._focusGameSurface();
       });
       this.canvas.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        this.keys.skill1 = true;
-        this._handleSkillPress("skill1");
+        if (this.state !== "article") e.preventDefault();
+        if (this.state === "playing" && !this.respawnAnim.active) {
+          this.keys.skill1 = true;
+          this._handleSkillPress("skill1");
+        }
       });
       window.addEventListener("mouseup", (e) => {
         if (e.button === 2 && this.keys.skill1) {
@@ -577,6 +663,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       window.addEventListener("blur", () => {
         Object.keys(this.keys).forEach((k) => (this.keys[k] = false));
         this.jumpJustPressed = false;
+        if (typeof this._clearTouchVisuals === "function") this._clearTouchVisuals();
       });
 
       window.addEventListener("keydown", (e) => {
@@ -585,6 +672,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           if (e.code === "Escape") ae.blur();
           return;
         }
+        if (e.key !== "Unidentified") this.setInputMode("keyboard");
 
         // 防止在博客 iframe 中按方向键或空格导致外层页面滚动穿透（保留长文阅读器正常滚动）
         if (this.state !== "article" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
@@ -654,6 +742,15 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
         if (this.state !== "playing") return;
         if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+        // 重生飞行期间拦截移动/跳跃/技能/归位键，同时放行下方 keyup 清空按键防止落地粘键
+        if (this.respawnAnim.active) return;
+
+        // 观赏期按 Space / Enter 提前进入抉择，拦截返回防止误跳或吞掉打字机首帧
+        if ((e.code === "Space" || e.code === "Enter") && !e.repeat && this.diegetic.isWatchingLandmark()) {
+          e.preventDefault();
+          this.diegetic.skipLandmarkWatch();
+          return;
+        }
 
         if (e.code === "ArrowLeft" || e.code === "KeyA") this.keys.left = true;
         if (e.code === "ArrowRight" || e.code === "KeyD") this.keys.right = true;
@@ -674,7 +771,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (e.code === "KeyE" && !e.repeat) {
           this._handleInteractDown();
         }
-        if (e.code === "KeyR" && !e.repeat) {
+        if (e.code === "KeyR" && !e.repeat && !(this.diegetic && this.diegetic.isWatchingLandmark())) {
           this.triggerSoftRespawn();
         }
       });
@@ -695,6 +792,13 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       });
 
       // 序幕故事卡、回响继续按钮与竖屏提示
+      this.canvas.addEventListener("pointerdown", (e) => {
+        if (this.state === "playing" && this.diegetic && this.diegetic.isWatchingLandmark()) {
+          e.preventDefault();
+          this.diegetic.skipLandmarkWatch();
+        }
+      });
+
       document.getElementById("actCurtain").addEventListener("click", () => {
         this.sound.init();
         this.dismissActCurtain();
@@ -720,11 +824,6 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         document.querySelectorAll(".touch-btn.pressed").forEach((b) => b.classList.remove("pressed"));
       };
       this._clearTouchVisuals = clearAllTouchVisuals;
-
-      window.addEventListener("blur", () => {
-        Object.keys(this.keys).forEach((k) => (this.keys[k] = false));
-        clearAllTouchVisuals();
-      });
 
       // 左手一体式滑动方向垫（Pointer Events + setPointerCapture，不离屏无缝切换左右）
       const movePad = document.getElementById("touchMovePad");
@@ -793,6 +892,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       bindPointerButton(
         "btnJump",
         () => {
+          if (this.state !== "playing" || this.respawnAnim.active) return;
           if (!this.keys.jump) this.jumpJustPressed = true;
           this.keys.jump = true;
         },
@@ -831,9 +931,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
       document.getElementById("newGameBtn").addEventListener("click", () => {
         this.sound.init();
-        const keepDemo = this.saveData.demoUnlockAll;
-        this.saveData = NS.SaveManager.getDefault();
-        this.saveData.demoUnlockAll = keepDemo;
+        this._resetSavePreservingPrefs();
         NS.SaveManager.save(this.saveData, true);
         this.startPrologue("new");
       });
@@ -863,16 +961,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         });
       }
 
-      document.getElementById("demoUnlockBtn").addEventListener("click", () => {
-        this.saveData.demoUnlockAll = !this.saveData.demoUnlockAll;
-        NS.SaveManager.save(this.saveData, true);
-        this.refreshTitleScreen();
-        this.showToast(this.saveData.demoUnlockAll ? "✦ 已解锁三章全部幕次，点击卡片任意幕即可试玩" : "已恢复自然探索进度");
-      });
-
       document.getElementById("resetSaveBtn").addEventListener("click", () => {
         NS.SaveManager.reset();
-        this.saveData = NS.SaveManager.getDefault();
+        this._resetSavePreservingPrefs();
         this.refreshTitleScreen();
         this.showToast("本地存档已清空");
       });
@@ -913,7 +1004,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           const next = this.postFX.enabled ? "light" : "cinematic";
           this.saveData.gfxQuality = next;
           this.postFX.setEnabled(next === "cinematic");
-          if (next === "cinematic") this.postFX.resize(this.rawW, this.rawH);
+          if (next === "cinematic") this.postFX.resize(this.rawW, this.rawH, this._lastFxMaxDpr);
           NS.SaveManager.save(this.saveData, true);
           syncGfxLabel();
           this.showToast(next === "cinematic" ? "✦ 已切换为电影光影 (WebGL2)" : "已切换为轻量模式 (2D)");
@@ -1034,10 +1125,82 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this._updateSculptPreview = updatePreview;
     }
 
+    _closeAllModals() {
+      if (this.diegetic && typeof this.diegetic.closeChoiceOverlay === "function") {
+        this.diegetic.closeChoiceOverlay(true);
+      }
+      ["sculptModal", "helpModal", "insightsModal"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove("visible");
+      });
+      const curtain = document.getElementById("actCurtain");
+      if (curtain) curtain.classList.remove("show");
+    }
+
+    _resetSavePreservingPrefs() {
+      const prev = this.saveData || {};
+      const next = NS.SaveManager.getDefault();
+      if (prev.gfxQuality) next.gfxQuality = prev.gfxQuality;
+      if (prev.readerTheme) next.readerTheme = prev.readerTheme;
+      if (prev.readerFontSize) next.readerFontSize = prev.readerFontSize;
+      this.saveData = next;
+      if (this.postFX) {
+        this.postFX.setEnabled(next.gfxQuality !== "light");
+        if (next.gfxQuality !== "light") this.postFX.resize(this.rawW, this.rawH, this._lastFxMaxDpr);
+      }
+      const gfxBtn = document.getElementById("gfxQualityBtn");
+      if (gfxBtn && this.postFX) {
+        gfxBtn.textContent = !this.postFX.supported
+          ? "画质：轻量模式 (2D)"
+          : this.postFX.enabled ? "画质：电影光影" : "画质：轻量模式";
+      }
+      this.applyReaderPrefs();
+    }
+
+    _copyTextSafe(text) {
+      const fallbackCopy = () => {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.top = "-9999px";
+          ta.style.left = "-9999px";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          const ok = document.execCommand && document.execCommand("copy");
+          document.body.removeChild(ta);
+          if (ok) {
+            this.showToast("✦ 星湖印记已复制");
+          } else {
+            this.showToast("当前环境受限，请手动截屏或选中文字留存印记");
+          }
+        } catch (e) {
+          this.showToast("当前环境受限，请手动截屏或选中文字留存印记");
+        }
+      };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(
+          () => this.showToast("✦ 星湖印记已复制"),
+          () => fallbackCopy()
+        );
+      } else {
+        fallbackCopy();
+      }
+    }
+
     openSculptModal() {
       this.state = "sculpt";
       Object.keys(this.keys).forEach((k) => (this.keys[k] = false));
-      this._updateSculptPreview(this.saveData.selfWord || "当下");
+      const curWord = this.saveData.selfWord || "当下";
+      this._updateSculptPreview(curWord);
+      const inputEl = document.getElementById("sculptCustomInput");
+      if (inputEl) inputEl.value = "";
+      document.querySelectorAll("#sculptChips .sculpt-chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.word === curWord);
+      });
       document.getElementById("sculptModal").classList.add("visible");
     }
 
@@ -1105,10 +1268,15 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     triggerSoftRespawn() {
       if (this.respawnAnim.active) return;
       const target = this.activeCheckpoint || this.level.spawn;
+      if (this.diegetic) this.diegetic.activeCocoon = null;
+      this.cocoonTimeScale = 1.0;
+      if (this.camera) this.camera.targetZoom = 1.0;
+      this.jumpJustPressed = false;
+      if (this.player) this.player.jumpBuffer = 0;
       this.respawnAnim = {
         active: true,
         elapsed: 0,
-        duration: 0.3,
+        duration: 0.36,
         startX: this.player.x,
         startY: this.player.y,
         targetX: target.x,
@@ -1117,33 +1285,96 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.player.vx = 0;
       this.player.vy = 0;
       this.player.swinging = false;
+      this.player.emberRunTimer = 0;
       if (this.camera) {
         this.camera.speedZoomOffset = 0;
         this.camera.lookX = this.player.facing * 44;
       }
-      this.spawnParticles(this.player.x, this.player.y - 18, 16, "#7be0e8", 3.6, 0.45);
-      this.sound.playCheckpoint();
+      // 墨韵星尘散落：深靛 + 淡金 + 浅青星芒混排
+      const burstCols = ["#3e4c78", "#ffe4ad", "#9fd4f2"];
+      for (let i = 0; i < 16; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = (0.32 + Math.random() * 0.72) * 3.8 * 60;
+        this.particles.push({
+          x: this.player.x + (Math.random() - 0.5) * 10,
+          y: this.player.y - 18 + (Math.random() - 0.5) * 14,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 24,
+          size: 1.9 + Math.random() * 2.2,
+          color: burstCols[i % burstCols.length],
+          shape: i % 2 === 0 ? "diamond" : "star4",
+          angle: Math.random() * Math.PI,
+          spin: (Math.random() - 0.5) * 3.6,
+          phase: Math.random() * Math.PI * 2,
+          life: 0.42 + Math.random() * 0.22,
+          maxLife: 0.64,
+          noGravity: true
+        });
+      }
+      this.sound.playRespawn();
     }
 
     _spawnFootDust(count = 5, spreadVx = 52, upVy = 48, dirBias = 0) {
       const p = this.player;
       if (!p) return;
-      let palette;
-      if (this.currentChapterIndex === 0) palette = ["#c8dff5", "#96bee6"];
-      else if (this.currentChapterIndex === 1) palette = ["#ffd8a2", "#f5b878"];
-      else palette = p.onWater ? ["#9beeff", "#7be0e8"] : ["#e2d2ff", "#c8b2f8"];
+      const isWet = this.currentChapterIndex === 0 || Boolean(p.onWater);
 
+      if (isWet) {
+        const wetPalette = this.currentChapterIndex === 0
+          ? ["#d4e6f8", "#9fc6eb"]
+          : ["#a8f0ff", "#dfccff"];
+        const dropCount = Math.max(2, count);
+        for (let i = 0; i < dropCount; i++) {
+          const vx = dirBias + (Math.random() - 0.5) * (spreadVx * 1.15);
+          const vy = -(34 + Math.random() * Math.max(36, upVy * 1.25));
+          this.particles.push({
+            x: p.x + (Math.random() - 0.5) * 10,
+            y: p.y - 1.5,
+            vx,
+            vy,
+            size: 1.7 + Math.random() * 1.5,
+            color: wetPalette[i % wetPalette.length],
+            shape: "droplet",
+            life: 0.28 + Math.random() * 0.16,
+            maxLife: 0.44,
+            noGravity: false
+          });
+        }
+        const arcCount = count >= 6 ? 2 : 1;
+        for (let i = 0; i < arcCount; i++) {
+          const arcDir = i === 0 ? -1 : 1;
+          this.particles.push({
+            x: p.x + arcDir * (3 + Math.random() * 3),
+            y: p.y - 0.5,
+            vx: arcDir * (14 + Math.random() * 16),
+            vy: -12,
+            size: 5.5 + Math.random() * 3.5,
+            arcDir,
+            color: wetPalette[i % wetPalette.length],
+            shape: "splashArc",
+            life: 0.24,
+            maxLife: 0.24,
+            noGravity: true
+          });
+        }
+        return;
+      }
+
+      const dryPalette = this.currentChapterIndex === 1
+        ? ["#ffd8a2", "#f5b878"]
+        : ["#e2d2ff", "#c8b2f8"];
       for (let i = 0; i < count; i++) {
         this.particles.push({
           x: p.x + (Math.random() - 0.5) * 10,
           y: p.y - 1.5,
           vx: dirBias + (Math.random() - 0.5) * spreadVx,
-          vy: -(16 + Math.random() * upVy),
-          size: 1.5 + Math.random() * 1.6,
-          color: palette[i % palette.length],
-          life: 0.30 + Math.random() * 0.16,
-          maxLife: 0.46,
-          noGravity: false
+          vy: -(12 + Math.random() * Math.max(18, upVy * 0.65)),
+          size: 2.2 + Math.random() * 1.8,
+          color: dryPalette[i % dryPalette.length],
+          shape: "dust",
+          life: 0.34 + Math.random() * 0.18,
+          maxLife: 0.52,
+          noGravity: true
         });
       }
     }
@@ -1204,6 +1435,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.updateHUD();
         this.wakeHUD();
         this.resize();
+        this._snapRenderPrev();
         if (this.diegetic && typeof this.diegetic.spawnSkyCaption === "function") {
           this.diegetic.spawnSkyCaption("✦ 暴雨浇透了生锈的白银圣城，玲落进了没有图纸的雨夜。", 7.2, "#ffbd82");
         }
@@ -1237,6 +1469,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     returnToTitle() {
+      this._closeAllModals();
       this.state = "menu";
       this._chapterTargetZoom = null;
       if (this.diegetic) {
@@ -1254,6 +1487,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       if (this.camera) {
         this.camera.targetZoom = 1;
         this.camera.lookX = 44;
+        this.camera.anchorY = undefined;
         this.camera.speedZoomOffset = 0;
         this.camera.focusBiasY = 0;
         this.camera.focusBiasX = 0;
@@ -1266,6 +1500,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       document.getElementById("hud").classList.remove("faded");
       document.getElementById("touchControls").classList.remove("active");
       this.refreshTitleScreen();
+      this._snapRenderPrev();
       document.getElementById("startOverlay").classList.remove("hidden");
     }
 
@@ -1278,8 +1513,15 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.jumpJustPressed = false;
       }
       const list = document.getElementById("insightsList");
+      const subEl = document.querySelector("#insightsModal .modal-sub");
+      const isTouch = this.inputMode === "touch";
+      if (subEl) {
+        subEl.textContent = isTouch
+          ? "靠近沿途地标建筑按住「共鸣」并做出回应即可收录"
+          : "靠近沿途地标建筑长按 E 共鸣并做出回应即可收录";
+      }
       if (this.saveData.insights.length === 0) {
-        list.innerHTML = `<p style="color:var(--text-muted);text-align:center;padding:24px 0;">靠近标志性建筑长按 E 共鸣并做出选择，即可收录旅途拾遗。</p>`;
+        list.innerHTML = `<p style="color:var(--text-muted);text-align:center;padding:24px 0;">${isTouch ? "靠近标志性建筑按住「共鸣」并做出选择，即可收录旅途拾遗。" : "靠近标志性建筑长按 E 共鸣并做出选择，即可收录旅途拾遗。"}</p>`;
       } else {
         list.innerHTML = this.saveData.insights
           .map(
@@ -1313,7 +1555,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     // 触屏设备把「本章核心」里的键位说明映射为屏幕按键名
     getHelpTipText(chCfg) {
       const tip = chCfg.helpTip || "";
-      if (!this.isTouchDevice) return tip;
+      if (this.inputMode !== "touch") return tip;
       const tc = (this.currentChapter && this.currentChapter.touchConfig) || {};
       const mainLabel = tc.skill1 || "主技能";
       const subLabel = tc.skill2 || "副技能";
@@ -1322,6 +1564,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         .replace(/F\s*\/\s*Shift\s*\/\s*右键/g, `「${mainLabel}」键`)
         .replace(/Shift\s*\/\s*K\s*\/\s*右键/g, `「${mainLabel}」键`)
         .replace(/F\s*\/\s*J/g, `「${subLabel}」键`)
+        .replace(/长按\s*E\s*共鸣/g, "按住「共鸣」")
         .replace(/长按\s*E/g, `按住「${interLabel}」`)
         .replace(/日常按\s*E/g, `点按「${interLabel}」`)
         .replace(/按\s*E/g, `点按「${interLabel}」`)
@@ -1375,6 +1618,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.camera.targetZoom = 1.48;
       this.camera.focusBiasX = 28;
       this.camera.focusBiasY = -12;
+      this._snapRenderPrev();
 
       if (this.level.portal) {
         this.spawnParticles(this.level.portal.x, this.level.portal.y - 140, 64, "#f5d28c", 4.2, 2.0, true);
@@ -1386,6 +1630,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     openArticle() {
+      this._closeAllModals();
       this.sound.init();
       if (typeof this.sound.playLetterOpen === "function") {
         this.sound.playLetterOpen();
@@ -1524,9 +1769,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
       document.getElementById("copyStampBtn").addEventListener("click", () => {
         const text = `✦ 《星湖来信 · 划痕与潮汐》 · 2026\n星徽：「${this.saveData.selfWord || "当下"}」· 星屑 ${sc}/${total} · 拾遗 ${this.saveData.insights.length} 条`;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(() => this.showToast("✦ 星湖印记已复制"));
-        }
+        this._copyTextSafe(text);
       });
       document.getElementById("replayAllBtn").addEventListener("click", () => {
         if (this._quoteObserver) {
@@ -1673,8 +1916,47 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       if (!p) return;
       const t = this.actClock || 0;
       const baseH = p.sitting ? 34 : 44;
-      const tx = p.x - (p.facing || 1) * 22 + Math.cos(t * 1.9) * 4.5;
-      const ty = p.y - baseH + Math.sin(t * 2.8) * 5.0;
+      let tx = p.x - (p.facing || 1) * 22 + Math.cos(t * 1.9) * 4.5;
+      let ty = p.y - baseH + Math.sin(t * 2.8) * 5.0;
+      // 跨章留痕 #2：第三章中进入未收集星屑 360px 内时，肩旁迷你光灵朝星屑方向偏飞示意并轻鸣
+      let guiding = false;
+      if (
+        !snap &&
+        this.state === "playing" &&
+        this.currentChapterIndex === 2 &&
+        this.saveData.completedChapters.ch2 &&
+        this.level &&
+        Array.isArray(this.level.shards)
+      ) {
+        let nearest = null;
+        let bestD = 360;
+        for (let i = 0; i < this.level.shards.length; i++) {
+          const s = this.level.shards[i];
+          if (this.saveData.collectedShards.includes(s.id)) continue;
+          const d = Math.hypot(s.x - p.x, s.y - (p.y - 20));
+          if (d < bestD) {
+            bestD = d;
+            nearest = s;
+          }
+        }
+        if (nearest) {
+          guiding = true;
+          const dx = nearest.x - p.x;
+          const dy = nearest.y - (p.y - 20);
+          const len = Math.hypot(dx, dy) || 1;
+          tx = p.x + (dx / len) * 44;
+          ty = p.y - 32 + (dy / len) * 44;
+          this._shardGuidePingTimer = (this._shardGuidePingTimer || 0) - rawDt;
+          if (this._shardGuidePingTimer <= 0) {
+            this._shardGuidePingTimer = 1.8;
+            this.ripples.push({ x: p.companionX, y: p.companionY, r: 6, alpha: 0.72, color: "#ffe29e", lineWidth: 1.8 });
+            if (this.sound && typeof this.sound.playCelesta === "function") {
+              this.sound.playCelesta(1174.66, 0.9, 0.018, null, false);
+            }
+          }
+        }
+      }
+      p.companionGuiding = guiding;
       if (
         snap ||
         !Number.isFinite(p.companionX) ||
@@ -1696,6 +1978,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this._syncRotateGate();
       this._syncTouchUi();
       if (this.rotateLocked) return;
+      this._snapRenderPrev();
 
       if (this.state === "prologue") {
         this.prologue.update(rawDt);
@@ -1764,24 +2047,76 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.player.traitFlash = Math.max(0, this.player.traitFlash - rawDt * 0.45);
       }
 
-      // 0.30s 轻柔重生协程
+      // 0.36s 墨韵星尘重生演出
       if (this.respawnAnim.active) {
         const ra = this.respawnAnim;
         ra.elapsed += rawDt;
         const t = clamp(ra.elapsed / ra.duration, 0, 1);
-        const ease = 1 - Math.pow(1 - t, 3);
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const arcY = -Math.sin(t * Math.PI) * 32;
         this.player.x = lerp(ra.startX, ra.targetX, ease);
-        this.player.y = lerp(ra.startY, ra.targetY, ease);
+        this.player.y = lerp(ra.startY, ra.targetY, ease) + arcY;
+
+        // 沿途播撒淡金 / 靛蓝星尘尾迹
+        const trailCols = ["#ffe4ad", "#9fd4f2", "#5a6da6"];
+        const moteCount = Math.random() < 0.55 ? 2 : 1;
+        for (let i = 0; i < moteCount; i++) {
+          this.particles.push({
+            x: this.player.x + (Math.random() - 0.5) * 12,
+            y: this.player.y - 18 + (Math.random() - 0.5) * 16,
+            vx: (Math.random() - 0.5) * 24,
+            vy: -12 - Math.random() * 20,
+            size: 1.5 + Math.random() * 1.4,
+            color: trailCols[(i + Math.floor(ra.elapsed * 30)) % trailCols.length],
+            shape: i === 0 ? "star4" : "diamond",
+            angle: Math.random() * Math.PI,
+            spin: (Math.random() - 0.5) * 2.4,
+            phase: Math.random() * Math.PI * 2,
+            life: 0.32,
+            maxLife: 0.32,
+            noGravity: true
+          });
+        }
+
+        // 平滑引导相机向重生点靠拢，消除落地瞬跳
+        if (this.camera && this.level) {
+          const minX = this.level.camMinX !== undefined ? this.level.camMinX : -120;
+          const maxX = Math.max(minX, this.level.worldWidth - this.width + 120);
+          const tx = clamp(ra.targetX + (this.camera.lookX || 0) - this.width * 0.38, minX, maxX);
+          let ty = ra.targetY + (this.camera.focusBiasY || 0) - this.height * 0.56;
+          if (this.level.camMaxY !== undefined) ty = Math.min(this.level.camMaxY, ty);
+          if (this.level.camMinY !== undefined) ty = Math.max(this.level.camMinY, ty);
+          this.camera.x = lerp(this.camera.x, tx, Math.min(1, rawDt * 8.5));
+          this.camera.y = lerp(this.camera.y, ty, Math.min(1, rawDt * 8.5));
+        }
+
         if (t >= 1) {
           ra.active = false;
+          this.player.x = ra.targetX;
+          this.player.y = ra.targetY;
           this.player.vx = 0;
           this.player.vy = 0;
+          this.jumpJustPressed = false;
+          this.player.jumpBuffer = 0;
           this.player.grounded = false;
+          this.player.scaleX = 0.88;
+          this.player.scaleY = 1.14;
+          if (this.player.scarf) {
+            for (let i = 0; i < this.player.scarf.length; i++) {
+              this.player.scarf[i].x = this.player.x;
+              this.player.scarf[i].y = this.player.y - 28;
+            }
+          }
+          if (this.camera) {
+            this.camera.anchorY = this.player.y;
+          }
           if (typeof this.currentChapter.onRespawn === "function") {
             this.currentChapter.onRespawn(this);
           }
           this._updateCompanionOrb(rawDt, true);
-          this.spawnParticles(this.player.x, this.player.y - 18, 16, "#f5d28c", 3.2, 0.5);
+          this._snapRenderPrev();
+          this.spawnParticles(this.player.x, this.player.y - 18, 16, "#ffe4ad", 3.0, 0.48, true);
+          this.spawnParticles(this.player.x, this.player.y - 18, 8, "#9fd4f2", 2.2, 0.42, true);
         }
         return;
       }
@@ -2064,8 +2399,25 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (!watchingLandmark && this.jumpJustPressed) p.jumpBuffer = 0.13;
         else p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
 
-        const speedMult = chResult.speedMult || 1;
+        let speedMult = chResult.speedMult || 1;
         const jumpMult = chResult.jumpMult || 1;
+
+        // 跨章留痕 #1（余烬迅步）：二、三章连续地面奔跑满 1.1s 后柔和提速 +7%（不改 MOVE_SPEED 常量）
+        const emberMarkActive =
+          (this.currentChapterIndex === 1 || this.currentChapterIndex === 2) &&
+          this.saveData.completedChapters.ch1;
+        if (emberMarkActive && !watchingLandmark) {
+          if (p.grounded && Math.abs(p.vx) > MOVE_SPEED * 0.72 && (this.keys.left || this.keys.right)) {
+            p.emberRunTimer = Math.min(2.0, (p.emberRunTimer || 0) + dt);
+          } else if (!p.grounded && Math.abs(p.vx) > 200) {
+            p.emberRunTimer = Math.max(0, (p.emberRunTimer || 0) - dt * 0.6);
+          } else {
+            p.emberRunTimer = Math.max(0, (p.emberRunTimer || 0) - dt * 3.5);
+          }
+          if (p.emberRunTimer >= 1.1) speedMult *= 1.07;
+        } else {
+          p.emberRunTimer = 0;
+        }
 
         let targetVx = 0;
         if (!watchingLandmark) {
@@ -2156,10 +2508,12 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         }
       }
 
-      // 跨章留痕 #1：过第一章后围巾尾端持续飘散水彩菱形星火
+      // 跨章留痕 #1：过第一章后围巾尾端持续飘散水彩菱形星火（余烬迅步态加密）
       if (this.saveData.completedChapters.ch1) {
         this._emberTick++;
-        if (this._emberTick % (Math.abs(p.vx) > 40 ? 4 : 11) === 0) {
+        const emberStride = (p.emberRunTimer || 0) >= 1.1;
+        const rate = emberStride ? 2 : Math.abs(p.vx) > 40 ? 4 : 11;
+        if (this._emberTick % rate === 0) {
           const tail = p.scarf[p.scarf.length - 1];
           this.particles.push({
             x: tail.x + (Math.random() - 0.5) * 4,
@@ -2232,6 +2586,34 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             }
           }
         }
+
+        // 轻度攀边容错（严格复用 getSolidPlatforms 过滤后的 plats，防第三章误吸虚态晶台）
+        if (!p.grounded && !p.swinging && !p.sitting && p.vy >= -120 && p.vy <= 260 && Math.abs(p.vx) > 20) {
+          const pad = p.w * 0.48;
+          for (let i = 0; i < plats.length; i++) {
+            const plat = plats[i];
+            if (plat.broken || plat.style === "water") continue;
+            if (p.y < plat.y + 1 || p.y > plat.y + 14) continue;
+            const nearLeftEdge = p.vx > 20 && p.x + pad >= plat.x - 2 && p.x - pad < plat.x + 10;
+            const nearRightEdge = p.vx < -20 && p.x - pad <= plat.x + plat.w + 2 && p.x + pad > plat.x + plat.w - 10;
+            if (!nearLeftEdge && !nearRightEdge) continue;
+            p.y = plat.y;
+            if (nearLeftEdge && p.x < plat.x + 2) p.x = Math.min(plat.x + 2, p.x + 4);
+            else if (nearRightEdge && p.x > plat.x + plat.w - 2) p.x = Math.max(plat.x + plat.w - 2, p.x - 4);
+            p.vy = 0;
+            p.grounded = true;
+            p.onWater = false;
+            p.standingPlatform = plat;
+            p.scaleX = 1.08;
+            p.scaleY = 0.92;
+            this.sound.playLand(false, 0.15);
+            this._spawnFootDust(3, 42, 22, 0);
+            if (typeof this.currentChapter.onLand === "function") {
+              this.currentChapter.onLand(this, plat);
+            }
+            break;
+          }
+        }
       }
 
       // 纯视觉奔跑微倾平滑插值（零物理介入）
@@ -2244,16 +2626,17 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.triggerSoftRespawn();
       }
 
-      // 物理围巾更新（贴合手绘 ling_sheet 脖颈起位）
+      // 物理围巾更新（贴合手绘 ling_sheet 脖颈起位；摆荡态沿切向速度反方向弧线曳风）
       p.scarf[0].x = p.x - p.facing * 4;
       p.scarf[0].y = p.y - (p.sitting ? 18 : 28);
+      const vLen = Math.hypot(p.vx, p.vy);
+      const pullX = (p.swinging && vLen > 30) ? (-p.vx / vLen) * 6.8 : -p.facing * 5.8;
+      const pullY = (p.swinging && vLen > 30) ? (-p.vy / vLen) * 6.8 : 0.7;
       for (let i = 1; i < p.scarf.length; i++) {
         const prev = p.scarf[i - 1];
         const curr = p.scarf[i];
-        const pull = -p.facing * 5.8;
-        const lift = 0.7;
-        curr.x = lerp(curr.x, prev.x + pull, 0.34);
-        curr.y = lerp(curr.y, prev.y + lift + Math.sin(this.actClock * 6.5 + i) * 1.4, 0.34);
+        curr.x = lerp(curr.x, prev.x + pullX, 0.34);
+        curr.y = lerp(curr.y, prev.y + pullY + Math.sin(this.actClock * 6.5 + i) * 1.4, 0.34);
       }
       this._updateCompanionOrb(rawDt, false);
 
@@ -2279,6 +2662,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           this.activeCheckpoint = { x: cp.x, y: cp.y, id: cp.id };
           this.saveData.checkpointId = cp.id;
           this.sound.playCheckpoint();
+          const traitCol = (this.saveData.playerTrait && this.saveData.playerTrait.color) || "#8ef0ff";
+          this.ripples.push({ x: cp.x, y: cp.y - 16, r: 10, alpha: 0.78, color: traitCol, lineWidth: 2.2 });
           for (let i = 0; i < 16; i++) {
             const sy = cp.y - 6 - Math.random() * 28;
             this.particles.push({
@@ -2287,7 +2672,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
               vx: (p.x - cp.x) * 2.2 + (Math.random() - 0.5) * 30,
               vy: (p.y - 20 - sy) * 2.2 - 18,
               size: 1.8 + Math.random() * 2,
-              color: i % 2 === 0 ? "#ffe6a6" : "#8ef0ff",
+              color: i % 2 === 0 ? "#ffe6a6" : traitCol,
               life: 0.58,
               maxLife: 0.58,
               noGravity: true
@@ -2344,7 +2729,20 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.level.camMinX !== undefined ? this.level.camMinX : -120,
         Math.max(this.level.camMinX !== undefined ? this.level.camMinX : -120, this.level.worldWidth - this.width + 120)
       );
-      let targetCamY = p.y + this.camera.focusBiasY - this.height * 0.56;
+      let targetCamY;
+      if (this.level.verticalCam) {
+        this.camera.anchorY = p.y;
+        targetCamY = p.y + this.camera.focusBiasY - this.height * 0.56;
+      } else {
+        if (this.camera.anchorY === undefined) this.camera.anchorY = p.y;
+        if (p.grounded) {
+          this.camera.anchorY = lerp(this.camera.anchorY, p.y, Math.min(1, rawDt * 7.2));
+        } else {
+          if (p.y < this.camera.anchorY - 115) this.camera.anchorY = p.y + 115;
+          else if (p.y > this.camera.anchorY + 58) this.camera.anchorY = p.y - 58;
+        }
+        targetCamY = this.camera.anchorY + this.camera.focusBiasY - this.height * 0.56;
+      }
       if (this.level.camMaxY !== undefined) targetCamY = Math.min(this.level.camMaxY, targetCamY);
       if (this.level.camMinY !== undefined) targetCamY = Math.max(this.level.camMinY, targetCamY);
 
@@ -2386,12 +2784,16 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         );
         if (hasCoverBg) {
           const s = Math.max(this.width / 1920, this.height / 1080) * 1.015;
+          const dx = (this.width - 1920 * s) * 0.5;
           const dy = (this.height - 1080 * s) * 0.5;
+          const rockX = dx + 1920 * s * 0.215;
+          const rockY = dy + 1080 * s * 0.885;
+          const rockVisible = rockX >= -36 && rockX <= this.width + 36 && rockY <= this.height + 20;
           const coverWaterY = clamp((dy + 1080 * s * 0.682) / h, 0.0, 1.0);
           return {
             uWaterY: coverWaterY,
             waterStrength: 0.48,
-            waterSafeLeft: 0.38,
+            waterSafeLeft: rockVisible ? 0.38 : 0.0,
             bloomIntensity: 0.44,
             bloomThreshold: 0.83,
             bloomTint: [1.0, 0.96, 0.90],
@@ -2454,7 +2856,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const lakeY = this.level && this.level.lakeY;
       return {
         uWaterY: mapWorldWaterY(lakeY),
-        waterStrength: 0.92,
+        waterStrength: 0.78,
         bloomIntensity: 0.48,
         bloomThreshold: 0.82,
         bloomTint: [1.0, 0.95, 0.86],
@@ -2462,7 +2864,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       };
     }
 
-    draw(time) {
+    draw(time, alpha = 1) {
       if (this.state === "prologue") {
         if (this.prologue.phase === "outro" && this.prologue.mode === "new") {
           this.renderer.draw(this.ctx, time);
@@ -2474,9 +2876,65 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         }
         return;
       }
-      this.renderer.draw(this.ctx, time);
-      if (this.postFX && this.postFX.isActive()) {
-        this.postFX.render(time, this._computePostFXParams());
+
+      const canInterp =
+        this.player &&
+        this.camera &&
+        this.hitstopTimer <= 0 &&
+        !this.rotateLocked &&
+        ["playing", "embrace", "merging", "finale", "article"].includes(this.state);
+
+      if (!canInterp) {
+        this.renderer.draw(this.ctx, time);
+        if (this.postFX && this.postFX.isActive()) {
+          this.postFX.render(time, this._computePostFXParams());
+        }
+        return;
+      }
+
+      const t = clamp(alpha, 0, 1);
+      const p = this.player;
+      const c = this.camera;
+      const savedPX = p.x;
+      const savedPY = p.y;
+      const savedCX = c.x;
+      const savedCY = c.y;
+      const savedCZ = c.zoom;
+      const ix = lerp(p.prevX !== undefined ? p.prevX : savedPX, savedPX, t);
+      const iy = lerp(p.prevY !== undefined ? p.prevY : savedPY, savedPY, t);
+      const dx = ix - savedPX;
+      const dy = iy - savedPY;
+      const scarf = p.scarf;
+
+      p.x = ix;
+      p.y = iy;
+      if (Array.isArray(scarf)) {
+        for (let i = 0; i < scarf.length; i++) {
+          scarf[i].x += dx;
+          scarf[i].y += dy;
+        }
+      }
+      c.x = lerp(c.prevX !== undefined ? c.prevX : savedCX, savedCX, t);
+      c.y = lerp(c.prevY !== undefined ? c.prevY : savedCY, savedCY, t);
+      c.zoom = lerp(c.prevZoom !== undefined ? c.prevZoom : savedCZ, savedCZ, t);
+
+      try {
+        this.renderer.draw(this.ctx, time);
+        if (this.postFX && this.postFX.isActive()) {
+          this.postFX.render(time, this._computePostFXParams());
+        }
+      } finally {
+        p.x = savedPX;
+        p.y = savedPY;
+        if (Array.isArray(scarf)) {
+          for (let i = 0; i < scarf.length; i++) {
+            scarf[i].x -= dx;
+            scarf[i].y -= dy;
+          }
+        }
+        c.x = savedCX;
+        c.y = savedCY;
+        c.zoom = savedCZ;
       }
     }
   }
@@ -2500,7 +2958,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           game.step(FIXED_DT);
           accumulator -= FIXED_DT;
         }
-        game.draw(now);
+        const alpha = clamp(accumulator / FIXED_DT, 0, 1);
+        game.draw(now, alpha);
       } catch (err) {
         if (now - lastLoopErrAt > 2000) {
           lastLoopErrAt = now;

@@ -1,8 +1,8 @@
 /* ============================================================================
    混合母带与多声部情绪配乐引擎 (assets/bgm/*.mp3 + Web Audio API 兜底)
    ----------------------------------------------------------------------------
-   - 优先播放 6 首精修无缝循环母带（http:// 走 Web Audio 双轨 1.2s 交叉淡入，file:// 离线双击走原生 HTML5 <audio> 零跨域交叉淡入）
-   - 缺失母带或纯独奏段落（序章 / 山顶相拥）无缝回退 Lookahead 节拍音序器 (50ms / 140ms)
+   - 优先播放全套 10 首精修无缝循环母带（http:// 走 Web Audio 双轨 0.9s/1.4s 交叉淡入，file:// 离线双击走原生 HTML5 <audio> 零跨域交叉淡入并自动复位回 0:00）
+   - 缺失母带时无缝回退 Lookahead 节拍音序器 (50ms / 140ms)
    - 5 种表现力纯代码乐器：温暖毡音钢琴 / 暖弦乐垫 / 水晶钟琴 / 柔和拨弦 / 低音脉冲
    - 2.2s 立体声暖大厅卷积混响 (ConvolverNode) + 母带防破音压缩器 (DynamicsCompressorNode)
    - 叙事微拟音：打字机轻点 / 低语影怪气息 / 终章展信沙沙声 + 切后台防堆积静音恢复兜底
@@ -72,8 +72,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     // 2a. 序章 0–2 · 72 BPM · 史诗温暖 · D -> A/C# -> Bm -> G
     prologue_gold: {
       bpm: 72,
-      padVol: 0.085,
-      padCutoff: 1050,
+      padVol: 0.082,
+      padCutoff: 820,
       bars: [
         [
           { bass: N.D2, pad: [N.D3, N.Fs3, N.A3, N.D4], arp: [N.D3, null, N.A3, null, N.D4, null, N.A3, null] },
@@ -111,8 +111,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     // 2b. 序章 3 · 泰坦降临 · 68 BPM · 压迫感低音脉冲 + 冰冷不协和钟琴长音
     prologue_titan: {
       bpm: 68,
-      padVol: 0.072,
-      padCutoff: 520,
+      padVol: 0.068,
+      padCutoff: 440,
       bars: [
         [
           { bass: N.D2, pad: [N.D2, N.Eb3, N.Gs3], pulseSteps: [0, 3, 6] },
@@ -129,8 +129,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       ],
       melody: [[], []],
       celesta: [
-        [[0, N.Bb5, 0.052, 2.8], [10, N.Fs5, 0.048, 2.6], [18, N.Cs6, 0.054, 3.0], [26, N.Eb5, 0.044, 2.4]],
-        [[2, N.Gs5, 0.050, 2.8], [12, N.Cs6, 0.052, 2.9], [20, N.Bb5, 0.046, 2.6], [28, N.F5, 0.044, 2.4]]
+        [[0, N.Bb5, 0.038, 2.8], [10, N.Fs5, 0.036, 2.6], [18, N.Cs6, 0.042, 3.0], [26, N.Eb5, 0.034, 2.4]],
+        [[2, N.Gs5, 0.038, 2.8], [12, N.Cs6, 0.040, 2.9], [20, N.Bb5, 0.036, 2.6], [28, N.F5, 0.034, 2.4]]
       ]
     },
 
@@ -138,7 +138,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     prologue_rain: {
       bpm: 64,
       padVol: 0.042,
-      padCutoff: 640,
+      padCutoff: 520,
       bars: [
         [
           { bass: null, pad: [N.D3, N.A3] },
@@ -367,7 +367,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     ch3_embrace: {
       bpm: 62,
       padVol: 0.045,
-      padCutoff: 960,
+      padCutoff: 780,
       bars: [
         [
           { bass: null, pad: [N.D3, N.Fs3, N.A3, N.E4] },
@@ -414,14 +414,18 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
   const DRAMATIC_THEMES = new Set(["prologue_titan", "prologue_rain", "ch1_dawn", "ch3_embrace"]);
 
-  // 真实母带音轨槽位（放入 assets/bgm/<key>.mp3 或 .ogg 后自动启用，缺失或 file:// 模式自动回退合成乐章）
+  // 全套 10 首真实母带音轨槽位（放入 assets/bgm/<key>.mp3 或 .ogg 后自动启用，缺失时自动回退合成乐章）
   const BGM_TRACKS = {
     menu: "assets/bgm/menu",
     ch1_tower: "assets/bgm/ch1_tower",
     ch1_dawn: "assets/bgm/ch1_dawn",
     ch2_sea: "assets/bgm/ch2_sea",
     ch3_lake: "assets/bgm/ch3_lake",
-    epilogue: "assets/bgm/epilogue"
+    epilogue: "assets/bgm/epilogue",
+    prologue_gold: "assets/bgm/prologue_gold",
+    prologue_titan: "assets/bgm/prologue_titan",
+    prologue_rain: "assets/bgm/prologue_rain",
+    ch3_embrace: "assets/bgm/ch3_embrace"
   };
 
   class SoundEngine {
@@ -447,12 +451,14 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this._activeThemeKey = null;
       this._pendingThemeKey = null;
       this._bgmDuckUntil = 0;
+      this._bgmFadeUntil = 0;
       this._melodyDuckUntil = 0;
       this._lastChargeTick = 0;
       this._lastTypewriterTick = 0;
       this._sfxNoteIdx = 0;
       this._trackBuffers = {};
       this._trackState = {};
+      this._trackLoadAt = {};
       this._activeTrack = null;
       this._usingRealTrack = false;
       this._bgmFileProtocol = typeof location !== "undefined" && location.protocol === "file:";
@@ -479,9 +485,21 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         playing: false
       };
 
-      // 移动端 / 标签页切后台自动静音并清空前瞻排程，回前台恢复（兼容 iOS Safari）
+      // 移动端 / 标签页切后台自动静音并清空前瞻排程，回前台恢复（兼容 iOS Safari / 微信 interrupted）
       if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("visibilitychange", () => this._handleVisibilityChange());
+      }
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("touchend", () => {
+          if (!this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+          if (this.ctx.state !== "running") {
+            this.ctx.resume().catch(() => {});
+          }
+          if (this._bgmFileProtocol && this._activeHtmlTrack && this._activeHtmlTrack.audio.paused && !this.muted) {
+            const pr = this._activeHtmlTrack.audio.play();
+            if (pr && pr.catch) pr.catch(() => {});
+          }
+        }, { passive: true });
       }
     }
 
@@ -499,7 +517,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         });
       } else {
         this._nextStepTime = 0;
-        if (this.ctx.state === "suspended") {
+        if (this.ctx.state !== "running") {
           this.ctx.resume().catch(() => {});
         }
         this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.72, now, 0.14);
@@ -537,16 +555,21 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.ctx = new AudioCtx();
         this._buildGraph();
       }
-      if (this.ctx && this.ctx.state === "suspended") {
+      if (this.ctx && this.ctx.state !== "running") {
         this.ctx.resume().catch(() => {});
       }
       if (!this.startedAmbient && this.ctx) {
         this._startAmbientBeds();
         this._startSequencer();
         this.startedAmbient = true;
-        this._ensureTrackLoaded("menu");
-        ["ch1_tower", "ch1_dawn", "ch2_sea", "ch3_lake", "epilogue"].forEach((k, idx) => {
-          setTimeout(() => this._ensureTrackLoaded(k), 450 + idx * 350);
+        const firstKey = this._resolveThemeKey() || "menu";
+        this._ensureTrackLoaded(firstKey);
+        const preloadQueue = [
+          "menu", "prologue_gold", "prologue_titan", "prologue_rain",
+          "ch1_tower", "ch1_dawn", "ch2_sea", "ch3_lake", "ch3_embrace", "epilogue"
+        ].filter((k) => k !== firstKey);
+        preloadQueue.forEach((k, idx) => {
+          setTimeout(() => this._ensureTrackLoaded(k), 260 + idx * 280);
         });
       }
       if (this._bgmFileProtocol && this._activeHtmlTrack && this._activeHtmlTrack.audio.paused && !this.muted) {
@@ -718,6 +741,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const st = this._trackState[key];
       if (st === "loading" || st === "ready" || st === "missing") return;
       this._trackState[key] = "loading";
+      this._trackLoadAt[key] = typeof performance !== "undefined" ? performance.now() : Date.now();
       const base = BGM_TRACKS[key];
 
       const tryLoad = (url, fallbackUrl) => {
@@ -742,7 +766,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       tryLoad(`${base}.mp3`, `${base}.ogg`);
     }
 
-    _fadeOutTrack(track, duration = 1.2) {
+    _fadeOutTrack(track, duration = 1.4) {
       if (!track || !this.ctx) return;
       const now = this.ctx.currentTime;
       try {
@@ -780,7 +804,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
     _syncHtmlTrack(desiredKey) {
       const targetVol = this._computeHtmlTrackVolume();
-      const stepFade = (LOOKAHEAD_MS / 1000) / 1.2;
+      const fadeSec = desiredKey && DRAMATIC_THEMES.has(desiredKey) ? 0.9 : 1.4;
+      const stepFade = (LOOKAHEAD_MS / 1000) / fadeSec;
 
       for (let i = this._fadingHtmlTracks.length - 1; i >= 0; i--) {
         const item = this._fadingHtmlTracks[i];
@@ -788,6 +813,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         item.audio.volume = Math.max(0, Math.min(1, item.fade * targetVol));
         if (item.fade <= 0.005) {
           try { item.audio.pause(); } catch (e) {}
+          try { item.audio.currentTime = 0; } catch (e) {}
           item.fade = 0;
           this._fadingHtmlTracks.splice(i, 1);
         }
@@ -838,8 +864,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       if (ready) {
         this._usingRealTrack = true;
         if (!this._activeTrack || this._activeTrack.key !== desiredKey) {
+          const fadeSec = DRAMATIC_THEMES.has(desiredKey) ? 0.9 : 1.4;
           const prev = this._activeTrack;
-          if (prev) this._fadeOutTrack(prev, 1.2);
+          if (prev) this._fadeOutTrack(prev, fadeSec);
           try {
             const now = this.ctx.currentTime;
             const src = this.ctx.createBufferSource();
@@ -847,7 +874,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             src.loop = true;
             const gain = this.ctx.createGain();
             gain.gain.setValueAtTime(0.0001, now);
-            gain.gain.linearRampToValueAtTime(1.0, now + 1.2);
+            gain.gain.linearRampToValueAtTime(1.0, now + fadeSec);
             src.connect(gain);
             gain.connect(this.trackFilter);
             src.start(now);
@@ -862,7 +889,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       }
 
       if (this._activeTrack) {
-        this._fadeOutTrack(this._activeTrack, 1.2);
+        this._fadeOutTrack(this._activeTrack, 1.4);
         this._activeTrack = null;
       }
       this._usingRealTrack = false;
@@ -893,16 +920,50 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         return;
       }
 
-      // 若对应真实母带音轨已就绪，执行双轨 1.2s 交叉淡入并静音合成 BGM 排程
+      // 若对应真实母带音轨已就绪，执行双轨 0.9s/1.4s 交叉淡入并静音合成 BGM 排程
+      const wasUsingReal = this._usingRealTrack;
       if (this._syncRealTrack(desiredKey)) {
+        const nowReal = this.ctx.currentTime;
+        if (!wasUsingReal && this._usingRealTrack && this.bgmGain) {
+          this._bgmFadeUntil = nowReal + 0.36;
+          this.bgmGain.gain.cancelScheduledValues(nowReal);
+          const curBgm = Math.max(0.0001, this.bgmGain.gain.value || 0.0001);
+          this.bgmGain.gain.setValueAtTime(curBgm, nowReal);
+          this.bgmGain.gain.linearRampToValueAtTime(0.0001, nowReal + 0.35);
+        }
         this._activeThemeKey = desiredKey;
         this._pendingThemeKey = null;
         this._nextStepTime = 0;
-        this._applyMusicGains(this.ctx.currentTime, false);
+        this._applyMusicGains(nowReal, false);
         return;
       }
 
+      // http:// 模式下目标母带仍在 1.6s 解码窗内时暂缓启用合成兜底，避免母带落定瞬间撞音
+      if (!this._bgmFileProtocol && BGM_TRACKS[desiredKey] && this._trackState[desiredKey] === "loading") {
+        const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+        const loadAt = this._trackLoadAt[desiredKey] || nowMs;
+        if (nowMs - loadAt < 1600) {
+          this._nextStepTime = 0;
+          return;
+        }
+      }
+
       const now = this.ctx.currentTime;
+      // 真母带切回合成乐章时施加 1.4s 柔滑淡入，并用 _bgmFadeUntil 防止 _applyMusicGains / isImmediateCue 提前覆盖
+      if (wasUsingReal && !this._usingRealTrack && this.bgmGain) {
+        this._bgmFadeUntil = now + 1.4;
+        const s = this.ambientState;
+        const melodyMult = now < this._melodyDuckUntil ? 0.62 : 1.0;
+        const targetBgm = ((s.readerDim ? 0.75 : 1.0) + (s.chargeBoost || 0) * 0.10) * melodyMult;
+        this.bgmGain.gain.cancelScheduledValues(now);
+        this.bgmGain.gain.setValueAtTime(0.0001, now);
+        this.bgmGain.gain.linearRampToValueAtTime(Math.max(0.0002, targetBgm), now + 1.4);
+        this._activeThemeKey = desiredKey;
+        this._pendingThemeKey = null;
+        this._currentStep = 0;
+        this._phraseIdx = 0;
+        this._nextStepTime = now + 0.06;
+      }
       this._applyMusicGains(now, false);
       if (!this._activeThemeKey) {
         this._activeThemeKey = desiredKey;
@@ -929,7 +990,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           const onBeat = this._currentStep % 2 === 0;
           const onBar = this._currentStep % 8 === 0;
           if ((isImmediateCue && onBeat) || onBar) {
-            if (isImmediateCue && this.bgmGain) {
+            if (isImmediateCue && this.bgmGain && now >= (this._bgmFadeUntil || 0)) {
               const target = this.ambientState.readerDim ? 0.75 : 1.0;
               this._bgmDuckUntil = now + 0.22;
               this.bgmGain.gain.cancelScheduledValues(now);
@@ -1118,10 +1179,11 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const s = this.ambientState;
       const melodyDucking = now < this._melodyDuckUntil;
       const cueDucking = now < this._bgmDuckUntil;
+      const bgmFading = now < (this._bgmFadeUntil || 0);
       const melodyMult = melodyDucking ? 0.62 : 1.0;
       const tau = (immediateDuck || melodyDucking) ? 0.05 : 0.42;
 
-      if (this.bgmGain && !cueDucking) {
+      if (this.bgmGain && !this._usingRealTrack && !cueDucking && !bgmFading) {
         const baseBgm = (s.readerDim ? 0.75 : 1.0) + (s.chargeBoost || 0) * 0.10;
         this.bgmGain.gain.setTargetAtTime(baseBgm * melodyMult, now, tau);
       }
@@ -1268,15 +1330,16 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         filter.connect(this.bgmFilter || this.masterGain);
 
         const env = this.ctx.createGain();
+        const atk = Math.min(0.72, duration * 0.38);
         env.gain.setValueAtTime(0.0005, t);
-        env.gain.linearRampToValueAtTime(vol / Math.max(2, freqs.length * 0.85), t + Math.min(0.6, duration * 0.35));
-        env.gain.setValueAtTime(vol / Math.max(2, freqs.length * 0.85), t + Math.max(0.62, duration * 0.92));
+        env.gain.linearRampToValueAtTime(vol / Math.max(2, freqs.length * 0.85), t + atk);
+        env.gain.setValueAtTime(vol / Math.max(2, freqs.length * 0.85), t + Math.max(atk + 0.02, duration * 0.92));
         env.gain.exponentialRampToValueAtTime(0.0001, t + totalDur);
         env.connect(filter);
 
         freqs.forEach((f, idx) => {
           const oscA = this.ctx.createOscillator();
-          oscA.type = idx === 0 ? "sine" : "triangle";
+          oscA.type = (idx === 0 || cutoff <= 850) ? "sine" : "triangle";
           oscA.frequency.setValueAtTime(f, t);
           oscA.detune.setValueAtTime(-5, t);
           oscA.connect(env);
@@ -1668,8 +1731,76 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     playBarrierBump() {
-      this.playTone(185, 0.16, "triangle", 0.072, 110, false);
-      this.playNoiseBurst(0.07, 2000, 0.024, 3.8);
+      if (this.muted || !this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+      try {
+        const t = this.ctx.currentTime;
+        // 闷润木/石轻叩：短低通噪声 + 低频衰减正弦
+        const osc = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(145, t);
+        osc.frequency.exponentialRampToValueAtTime(62, t + 0.13);
+        og.gain.setValueAtTime(0.0005, t);
+        og.gain.linearRampToValueAtTime(0.068, t + 0.006);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+        osc.connect(og);
+        og.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.16);
+
+        if (this.noiseBuffer) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const flt = this.ctx.createBiquadFilter();
+          flt.type = "lowpass";
+          flt.frequency.setValueAtTime(650, t);
+          flt.Q.value = 1.1;
+          const ng = this.ctx.createGain();
+          ng.gain.setValueAtTime(0.0005, t);
+          ng.gain.linearRampToValueAtTime(0.032, t + 0.005);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+          src.connect(flt);
+          flt.connect(ng);
+          ng.connect(this.masterGain);
+          src.start(t, Math.random() * 1.2, 0.08);
+          src.stop(t + 0.09);
+        }
+      } catch (e) {}
+    }
+
+    playRespawn() {
+      if (this.muted || !this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+      try {
+        const t = this.ctx.currentTime;
+        // 柔和倒吸感雾涌：带通噪声 420Hz -> 1350Hz 渐强渐隐
+        if (this.noiseBuffer) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.setValueAtTime(420, t);
+          bp.frequency.exponentialRampToValueAtTime(1350, t + 0.24);
+          bp.Q.value = 2.4;
+          const ng = this.ctx.createGain();
+          ng.gain.setValueAtTime(0.0004, t);
+          ng.gain.linearRampToValueAtTime(0.040, t + 0.22);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+          src.connect(bp);
+          bp.connect(ng);
+          ng.connect(this.masterGain);
+          if (this.fxInput) {
+            const send = this.ctx.createGain();
+            send.gain.value = 0.35;
+            ng.connect(send);
+            send.connect(this.fxInput);
+          }
+          src.start(t, Math.random() * 1.1, 0.40);
+          src.stop(t + 0.42);
+        }
+        // 毡音钢琴纯五度轻柔落定
+        this.playSoftPiano(N.D4, 1.05, 0.048, t + 0.10, false);
+        this.playSoftPiano(N.A4, 1.25, 0.044, t + 0.19, false);
+      } catch (e) {}
     }
 
     /* ---------- 场景内交互 (Diegetic) 专属音效 ---------- */
@@ -1709,14 +1840,119 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
     /* ---------- 第一章《逆流之塔》音效 ---------- */
     playDash() {
-      this.playNoiseBurst(0.16, 1750, 0.068, 1.3);
-      this.playTone(280, 0.14, "sawtooth", 0.045, 92, false);
+      if (this.muted || !this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+      try {
+        const t = this.ctx.currentTime;
+        // 双层带通掠风扫频 (650Hz -> 2200Hz)
+        if (this.noiseBuffer) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.setValueAtTime(650, t);
+          bp.frequency.exponentialRampToValueAtTime(2200, t + 0.16);
+          bp.Q.value = 2.2;
+          const ng = this.ctx.createGain();
+          ng.gain.setValueAtTime(0.0005, t);
+          ng.gain.linearRampToValueAtTime(0.082, t + 0.022);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+          src.connect(bp);
+          bp.connect(ng);
+          ng.connect(this.masterGain);
+          if (this.fxInput) {
+            const send = this.ctx.createGain();
+            send.gain.value = 0.20;
+            ng.connect(send);
+            send.connect(this.fxInput);
+          }
+          src.start(t, Math.random() * 1.2, 0.20);
+          src.stop(t + 0.22);
+        }
+        // 温暖低频正弦气浪推力 (180Hz -> 72Hz)
+        const osc = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(180, t);
+        osc.frequency.exponentialRampToValueAtTime(72, t + 0.14);
+        og.gain.setValueAtTime(0.0005, t);
+        og.gain.linearRampToValueAtTime(0.064, t + 0.012);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        osc.connect(og);
+        og.connect(this.masterGain);
+        if (this.fxInput) {
+          const send = this.ctx.createGain();
+          send.gain.value = 0.20;
+          og.connect(send);
+          send.connect(this.fxInput);
+        }
+        osc.start(t);
+        osc.stop(t + 0.18);
+      } catch (e) {}
     }
 
     playWallShatter() {
-      this.playNoiseBurst(0.28, 2400, 0.095, 1.1);
-      this.playTone(135, 0.24, "square", 0.06, 42, false);
-      this.playTone(660, 0.32, "triangle", 0.055, 220, true);
+      if (this.muted || !this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+      try {
+        const t = this.ctx.currentTime;
+        // 低频沉击 (115Hz -> 38Hz)
+        const thump = this.ctx.createOscillator();
+        const tg = this.ctx.createGain();
+        thump.type = "sine";
+        thump.frequency.setValueAtTime(115, t);
+        thump.frequency.exponentialRampToValueAtTime(38, t + 0.24);
+        tg.gain.setValueAtTime(0.0005, t);
+        tg.gain.linearRampToValueAtTime(0.095, t + 0.008);
+        tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+        thump.connect(tg);
+        tg.connect(this.masterGain);
+        thump.start(t);
+        thump.stop(t + 0.28);
+
+        // 双频段碎裂噪声：碎石主体 (520Hz) + 晶屑高频 (2900Hz)
+        if (this.noiseBuffer) {
+          const stone = this.ctx.createBufferSource();
+          stone.buffer = this.noiseBuffer;
+          const sbp = this.ctx.createBiquadFilter();
+          sbp.type = "bandpass";
+          sbp.frequency.setValueAtTime(520, t);
+          sbp.Q.value = 1.4;
+          const sg = this.ctx.createGain();
+          sg.gain.setValueAtTime(0.0005, t);
+          sg.gain.linearRampToValueAtTime(0.075, t + 0.01);
+          sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+          stone.connect(sbp);
+          sbp.connect(sg);
+          sg.connect(this.masterGain);
+          stone.start(t, Math.random() * 1.1, 0.27);
+          stone.stop(t + 0.29);
+
+          const grit = this.ctx.createBufferSource();
+          grit.buffer = this.noiseBuffer;
+          const gbp = this.ctx.createBiquadFilter();
+          gbp.type = "bandpass";
+          gbp.frequency.setValueAtTime(2900, t);
+          gbp.Q.value = 2.4;
+          const gg = this.ctx.createGain();
+          gg.gain.setValueAtTime(0.0005, t);
+          gg.gain.linearRampToValueAtTime(0.052, t + 0.008);
+          gg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+          grit.connect(gbp);
+          gbp.connect(gg);
+          gg.connect(this.masterGain);
+          if (this.fxInput) {
+            const send = this.ctx.createGain();
+            send.gain.value = 0.28;
+            gg.connect(send);
+            send.connect(this.fxInput);
+          }
+          grit.start(t, Math.random() * 1.1, 0.23);
+          grit.stop(t + 0.25);
+        }
+
+        // 2 声快速水彩水晶钟琴泛音
+        this.playCelesta(1174.66, 0.55, 0.036, t + 0.025, false);
+        this.playCelesta(1567.98, 0.65, 0.030, t + 0.070, false);
+      } catch (e) {}
     }
 
     playCrystalRefresh() {
@@ -1785,8 +2021,54 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     }
 
     playShadowRepel() {
-      this.playTone(230, 0.26, "sawtooth", 0.042, 130, true);
-      this.playTone(311, 0.22, "sine", 0.052, 220, true);
+      if (this.muted || !this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+      try {
+        const t = this.ctx.currentTime;
+        // 低沉微失谐大提琴拨弦 / 玻璃低鸣（双三角波 ±7 cents + 低通滑降 + 极轻基底正弦）
+        const flt = this.ctx.createBiquadFilter();
+        flt.type = "lowpass";
+        flt.frequency.setValueAtTime(680, t);
+        flt.frequency.exponentialRampToValueAtTime(260, t + 0.30);
+        flt.Q.value = 1.6;
+
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0005, t);
+        env.gain.linearRampToValueAtTime(0.062, t + 0.014);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+
+        flt.connect(env);
+        env.connect(this.masterGain);
+        if (this.fxInput) {
+          const send = this.ctx.createGain();
+          send.gain.value = 0.28;
+          env.connect(send);
+          send.connect(this.fxInput);
+        }
+
+        [-7, 7].forEach((det) => {
+          const osc = this.ctx.createOscillator();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(146.83, t);
+          osc.frequency.exponentialRampToValueAtTime(130.81, t + 0.30);
+          osc.detune.setValueAtTime(det, t);
+          osc.connect(flt);
+          osc.start(t);
+          osc.stop(t + 0.38);
+        });
+
+        const body = this.ctx.createOscillator();
+        const bg = this.ctx.createGain();
+        body.type = "sine";
+        body.frequency.setValueAtTime(73.42, t);
+        body.frequency.exponentialRampToValueAtTime(65.41, t + 0.30);
+        bg.gain.setValueAtTime(0.0004, t);
+        bg.gain.linearRampToValueAtTime(0.036, t + 0.016);
+        bg.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+        body.connect(bg);
+        bg.connect(this.masterGain);
+        body.start(t);
+        body.stop(t + 0.38);
+      } catch (e) {}
     }
 
     playHarmonyAwaken() {
@@ -1846,7 +2128,41 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.playTone(140.0, 0.42, "triangle", 0.065, 68.0, true);
       this.playNoiseBurst(0.28, 620, 0.052, 1.8);
       setTimeout(() => {
-        this.playTone(190.0, 0.18, "square", 0.024, 92.0, false);
+        if (this.muted || !this.ctx || (typeof document !== "undefined" && document.hidden)) return;
+        try {
+          const lt = this.ctx.currentTime;
+          const lpf = this.ctx.createBiquadFilter();
+          lpf.type = "lowpass";
+          lpf.frequency.setValueAtTime(1100, lt);
+          lpf.Q.value = 1.2;
+          lpf.connect(this.masterGain);
+
+          const bolt = this.ctx.createOscillator();
+          const bg = this.ctx.createGain();
+          bolt.type = "triangle";
+          bolt.frequency.setValueAtTime(165.0, lt);
+          bolt.frequency.exponentialRampToValueAtTime(78.0, lt + 0.20);
+          bg.gain.setValueAtTime(0.0005, lt);
+          bg.gain.linearRampToValueAtTime(0.048, lt + 0.008);
+          bg.gain.exponentialRampToValueAtTime(0.0001, lt + 0.22);
+          bolt.connect(bg);
+          bg.connect(lpf);
+          bolt.start(lt);
+          bolt.stop(lt + 0.24);
+
+          const ring = this.ctx.createOscillator();
+          const rg = this.ctx.createGain();
+          ring.type = "sine";
+          ring.frequency.setValueAtTime(415.0, lt);
+          ring.frequency.exponentialRampToValueAtTime(310.0, lt + 0.26);
+          rg.gain.setValueAtTime(0.0004, lt);
+          rg.gain.linearRampToValueAtTime(0.022, lt + 0.006);
+          rg.gain.exponentialRampToValueAtTime(0.0001, lt + 0.28);
+          ring.connect(rg);
+          rg.connect(lpf);
+          ring.start(lt);
+          ring.stop(lt + 0.30);
+        } catch (e) {}
         this.playNoiseBurst(0.14, 920, 0.04, 2.4);
       }, 280);
     }

@@ -205,6 +205,9 @@ void main() {
       this.fxH = 0;
       this.halfW = 0;
       this.halfH = 0;
+      this._lastRawW = 0;
+      this._lastRawH = 0;
+      this._lastMaxDpr = 1.5;
       this._initGL();
       this._bindContextEvents();
     }
@@ -221,6 +224,9 @@ void main() {
         this.fxW = 0;
         this.fxH = 0;
         this._initGL();
+        if (this._lastRawW > 0 && this._lastRawH > 0) {
+          this.resize(this._lastRawW, this._lastRawH, this._lastMaxDpr);
+        }
         this._syncDisplay();
       });
     }
@@ -318,9 +324,12 @@ void main() {
       this._syncDisplay();
     }
 
-    resize(rawW, rawH) {
+    resize(rawW, rawH, maxDpr = 1.5) {
+      this._lastRawW = rawW;
+      this._lastRawH = rawH;
+      this._lastMaxDpr = maxDpr;
       if (!this.fxCanvas || !this.gl || !this.supported) return;
-      const fxDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const fxDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       const w = Math.max(1, Math.floor((rawW || 1) * fxDpr));
       const h = Math.max(1, Math.floor((rawH || 1) * fxDpr));
       if (w === this.fxW && h === this.fxH) return;

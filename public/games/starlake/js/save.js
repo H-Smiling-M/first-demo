@@ -38,8 +38,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         completed: false,
         readerTheme: "theme-night",
         readerFontSize: "size-md",
-        gfxQuality: "cinematic",
-        demoUnlockAll: false
+        gfxQuality: "cinematic"
       };
     }
 
