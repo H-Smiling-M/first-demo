@@ -428,6 +428,19 @@ window.MirrorStarlake = window.MirrorStarlake || {};
     ch3_embrace: "assets/bgm/ch3_embrace"
   };
 
+  const NEXT_TRACK_MAP = {
+    menu: "prologue_gold",
+    prologue_gold: "prologue_titan",
+    prologue_titan: "prologue_rain",
+    prologue_rain: "ch1_tower",
+    ch1_tower: "ch1_dawn",
+    ch1_dawn: "ch2_sea",
+    ch2_sea: "ch3_lake",
+    ch3_lake: "ch3_embrace",
+    ch3_embrace: "epilogue",
+    epilogue: "menu"
+  };
+
   class SoundEngine {
     constructor() {
       this.ctx = null;
@@ -485,9 +498,22 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         playing: false
       };
 
+      this._isMobileAudio =
+        typeof window !== "undefined" &&
+        ((typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+          /MicroMessenger|Android|iPhone|iPad|iPod/i.test((navigator && navigator.userAgent) || ""));
+
       // 移动端 / 标签页切后台自动静音并清空前瞻排程，回前台恢复（兼容 iOS Safari / 微信 interrupted）
       if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
         document.addEventListener("visibilitychange", () => this._handleVisibilityChange());
+        document.addEventListener("WeixinJSBridgeReady", () => {
+          this.init();
+        }, false);
+      }
+      if (typeof window !== "undefined" && window.WeixinJSBridge && typeof window.WeixinJSBridge.invoke === "function") {
+        try {
+          window.WeixinJSBridge.invoke("getNetworkType", {}, () => this.init());
+        } catch (e) {}
       }
       if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         window.addEventListener("touchend", () => {
@@ -564,13 +590,20 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.startedAmbient = true;
         const firstKey = this._resolveThemeKey() || "menu";
         this._ensureTrackLoaded(firstKey);
-        const preloadQueue = [
-          "menu", "prologue_gold", "prologue_titan", "prologue_rain",
-          "ch1_tower", "ch1_dawn", "ch2_sea", "ch3_lake", "ch3_embrace", "epilogue"
-        ].filter((k) => k !== firstKey);
-        preloadQueue.forEach((k, idx) => {
-          setTimeout(() => this._ensureTrackLoaded(k), 260 + idx * 280);
-        });
+        if (this._isMobileAudio) {
+          const nextKey = NEXT_TRACK_MAP[firstKey];
+          if (nextKey) {
+            setTimeout(() => this._ensureTrackLoaded(nextKey), 450);
+          }
+        } else {
+          const preloadQueue = [
+            "menu", "prologue_gold", "prologue_titan", "prologue_rain",
+            "ch1_tower", "ch1_dawn", "ch2_sea", "ch3_lake", "ch3_embrace", "epilogue"
+          ].filter((k) => k !== firstKey);
+          preloadQueue.forEach((k, idx) => {
+            setTimeout(() => this._ensureTrackLoaded(k), 260 + idx * 280);
+          });
+        }
       }
       if (this._bgmFileProtocol && this._activeHtmlTrack && this._activeHtmlTrack.audio.paused && !this.muted) {
         const pr = this._activeHtmlTrack.audio.play();
@@ -854,6 +887,25 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       return false;
     }
 
+    _pruneMobileTrackCache(desiredKey) {
+      if (!this._isMobileAudio) return;
+      const keys = Object.keys(this._trackBuffers);
+      if (keys.length <= 3) return;
+      const keep = new Set([desiredKey]);
+      const nextKey = NEXT_TRACK_MAP[desiredKey];
+      if (nextKey) keep.add(nextKey);
+      if (this._activeTrack && this._activeTrack.key) keep.add(this._activeTrack.key);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (Object.keys(this._trackBuffers).length <= 3) break;
+        if (!keep.has(k)) {
+          delete this._trackBuffers[k];
+          this._trackState[k] = undefined;
+          delete this._trackLoadAt[k];
+        }
+      }
+    }
+
     _syncRealTrack(desiredKey) {
       if (this._bgmFileProtocol) return this._syncHtmlTrack(desiredKey);
       if (!this.ctx || !this.trackFilter) return false;
@@ -879,6 +931,16 @@ window.MirrorStarlake = window.MirrorStarlake || {};
             gain.connect(this.trackFilter);
             src.start(now);
             this._activeTrack = { key: desiredKey, src, gain };
+            if (this._isMobileAudio) {
+              const nextKey = NEXT_TRACK_MAP[desiredKey];
+              this._pruneMobileTrackCache(desiredKey);
+              if (nextKey && !this._trackState[nextKey]) {
+                setTimeout(() => {
+                  this._ensureTrackLoaded(nextKey);
+                  this._pruneMobileTrackCache(desiredKey);
+                }, 600);
+              }
+            }
           } catch (e) {
             this._activeTrack = null;
             this._usingRealTrack = false;

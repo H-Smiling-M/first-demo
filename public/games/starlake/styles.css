@@ -15,6 +15,19 @@
   --panel-ink: rgba(13, 17, 31, 0.76);
   --ch-accent: #f5d28c;
   --ch-glow: rgba(245, 210, 140, 0.24);
+  --app-h: 100dvh;
+  --app-w: 100vw;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --pad-w: 148px;
+  --pad-h: 58px;
+  --cluster-w: 184px;
+  --cluster-h: 156px;
+  --btn-jump: 68px;
+  --btn-skill1: 58px;
+  --btn-aux: 52px;
 }
 
 kbd {
@@ -43,14 +56,23 @@ html,
 body {
   width: 100%;
   height: 100%;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   overflow: hidden;
   overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   background-color: var(--bg-dark);
   color: var(--text-main);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", sans-serif;
+}
+
+button,
+.act-pill,
+.choice-btn {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
 }
 
 #gameCanvas {
@@ -353,14 +375,14 @@ body {
   position: fixed;
   inset: 0;
   height: 100%;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   background: radial-gradient(circle at 50% 42%, rgba(6, 10, 24, 0.08) 0%, rgba(5, 8, 20, 0.54) 76%, rgba(4, 7, 18, 0.72) 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: safe center;
   z-index: 35;
-  padding: calc(24px + env(safe-area-inset-top)) calc(28px + env(safe-area-inset-right)) calc(42px + env(safe-area-inset-bottom)) calc(28px + env(safe-area-inset-left));
+  padding: calc(24px + var(--safe-top)) calc(28px + var(--safe-right)) calc(42px + var(--safe-bottom)) calc(28px + var(--safe-left));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   transition: opacity 0.75s ease, visibility 0.75s ease;
@@ -771,27 +793,37 @@ body {
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72);
 }
 
-/* 手机竖屏适配（<= 860px 且非矮横屏） */
-@media (max-width: 860px) and (min-height: 521px) {
+/* 手机竖屏与窄屏适配（修复 360×510 微信/折叠屏误入双栏） */
+@media (orientation: portrait), (max-width: 760px) and (min-height: 460px) {
   #startOverlay {
     justify-content: flex-start;
-    padding: calc(max(12dvh, 72px) + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    padding: calc(clamp(20px, 5dvh, 52px) + var(--safe-top)) calc(14px + var(--safe-right)) calc(28px + var(--safe-bottom)) calc(14px + var(--safe-left));
   }
   .start-shell {
-    grid-template-columns: 1fr;
-    gap: 22px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(16px, 3dvh, 24px);
   }
   .cover-hero {
     align-items: center;
     text-align: center;
   }
+  .start-title {
+    font-size: clamp(30px, 9.2vw, 48px);
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+  }
   .start-sub-pill {
     justify-content: center;
   }
   .start-subtitle {
-    margin-bottom: 18px;
+    font-size: clamp(12.5px, 3.4vw, 13.8px);
+    line-height: 1.72;
+    margin-bottom: 16px;
   }
   .start-cta-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 10px;
     justify-content: center;
   }
   .start-cta-row button {
@@ -827,16 +859,22 @@ body {
   }
 }
 
+@media (orientation: portrait) and (min-width: 640px) {
+  .start-shell {
+    max-width: 620px;
+  }
+}
+
 /* 手机横屏矮屏适配（<= 520px 高） */
-@media (max-height: 520px) {
+@media (orientation: landscape) and (max-height: 520px) {
   #startOverlay {
     justify-content: center;
     overflow: hidden;
-    padding: calc(10px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+    padding: calc(10px + var(--safe-top)) calc(18px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(18px + var(--safe-left));
   }
   .start-shell {
-    grid-template-columns: minmax(250px, 43fr) minmax(300px, 57fr);
-    gap: 18px;
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+    gap: clamp(12px, 2.4vw, 20px);
     height: 100%;
     align-items: center;
   }
@@ -883,7 +921,7 @@ body {
     padding: 6px 12px;
   }
   .cover-journey-panel {
-    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(var(--app-h, 100dvh) - 24px - var(--safe-top) - var(--safe-bottom));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 12px 14px;
@@ -909,7 +947,7 @@ body {
   position: fixed;
   inset: 0;
   height: 100%;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   background: radial-gradient(circle at 50% 42%, rgba(22, 26, 48, 0.90) 0%, rgba(7, 10, 22, 0.96) 78%);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -1008,11 +1046,11 @@ body {
 /* ================= 微光墨韵记忆回响二选一对话框 ================= */
 #choiceOverlay {
   position: fixed;
-  bottom: calc(28px + env(safe-area-inset-bottom));
+  bottom: calc(28px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%) translateY(18px);
   width: min(636px, 92vw);
-  max-height: 82dvh;
+  max-height: calc(var(--app-h, 100dvh) - 82px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   background:
@@ -1214,6 +1252,10 @@ body {
   box-shadow: 0 0 22px color-mix(in srgb, var(--choice-color, #f5d28c) 38%, transparent);
 }
 
+body.is-touch .choice-btn kbd {
+  display: none;
+}
+
 @media (max-width: 560px) {
   .choice-row {
     flex-direction: column;
@@ -1236,7 +1278,7 @@ body {
   opacity: 0;
   visibility: hidden;
   transition: all 0.28s ease;
-  padding: 20px;
+  padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
 }
 
 #insightsModal.visible,
@@ -1248,8 +1290,9 @@ body {
 
 .modal-card {
   width: min(580px, 94vw);
-  max-height: 86vh;
+  max-height: calc(var(--app-h, 100dvh) - 28px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: linear-gradient(180deg, rgba(20, 23, 40, 0.95) 0%, rgba(12, 16, 30, 0.97) 100%);
   border: 1px solid rgba(229, 195, 126, 0.30);
   border-radius: 22px;
@@ -1465,17 +1508,26 @@ body.is-touch .help-grid-touch {
 }
 
 .help-actions {
-  display: flex;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+  gap: 8px;
 }
 
-/* ================= 移动端人体工学触控按键（一体滑动方向垫 + 拇指扇形动作组） ================= */
+@media (max-width: 440px) {
+  .help-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+}
+
+/* ================= 移动端人体工学触控按键（流体 CSS 变量 + 一体滑动方向垫 + 拇指扇形动作组） ================= */
 #touchControls {
   position: fixed;
   bottom: 0;
   left: 0;
   width: 100%;
-  padding: 0 calc(16px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  padding: 0 calc(16px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(16px + var(--safe-left));
   display: none;
   justify-content: space-between;
   align-items: flex-end;
@@ -1492,8 +1544,8 @@ body.is-touch .help-grid-touch {
 
 .touch-move-pad {
   position: relative;
-  width: 148px;
-  height: 58px;
+  width: var(--pad-w);
+  height: var(--pad-h);
   border-radius: 999px;
   background: rgba(14, 20, 38, 0.56);
   backdrop-filter: blur(10px);
@@ -1502,7 +1554,7 @@ body.is-touch .help-grid-touch {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
+  padding: 0 clamp(16px, 4.5vw, 24px);
   margin-bottom: 8px;
   pointer-events: auto;
   touch-action: none;
@@ -1543,8 +1595,8 @@ body.is-touch .help-grid-touch {
 
 .touch-action-cluster {
   position: relative;
-  width: 184px;
-  height: 156px;
+  width: var(--cluster-w);
+  height: var(--cluster-h);
   pointer-events: none;
   touch-action: none;
 }
@@ -1570,36 +1622,36 @@ body.is-touch .help-grid-touch {
 }
 
 .touch-btn-jump {
-  width: 68px;
-  height: 68px;
+  width: var(--btn-jump);
+  height: var(--btn-jump);
   right: 2px;
   bottom: 2px;
-  font-size: 18px;
+  font-size: clamp(15.5px, 4.2vw, 18px);
   font-weight: 500;
   border-color: rgba(245, 210, 140, 0.5);
   background: rgba(34, 28, 48, 0.62);
 }
 
 .touch-btn-skill1 {
-  width: 58px;
-  height: 58px;
-  left: 22px;
-  bottom: 16px;
+  width: var(--btn-skill1);
+  height: var(--btn-skill1);
+  right: calc(var(--btn-jump) + 18px);
+  bottom: 14px;
   border-color: rgba(229, 195, 126, 0.48);
 }
 
 .touch-btn-interact {
-  width: 52px;
-  height: 52px;
+  width: var(--btn-aux);
+  height: var(--btn-aux);
   right: 8px;
-  bottom: 86px;
+  bottom: calc(var(--btn-jump) + 16px);
 }
 
 .touch-btn-skill2 {
-  width: 52px;
-  height: 52px;
-  left: 24px;
-  bottom: 90px;
+  width: var(--btn-aux);
+  height: var(--btn-aux);
+  right: calc(var(--btn-jump) + 22px);
+  bottom: calc(var(--btn-skill1) + 28px);
   border-color: rgba(198, 157, 255, 0.45);
 }
 
@@ -1662,7 +1714,7 @@ body.is-touch .help-grid-touch {
   position: fixed;
   inset: 0;
   height: 100%;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   overflow-y: auto;
   z-index: 50;
   opacity: 0;
@@ -2297,9 +2349,17 @@ body.is-touch .help-grid-touch {
   #openLetterBtn,
   #insightsModal,
   #helpModal,
-  #sculptModal {
+  #sculptModal,
+  #articleView.theme-night,
+  #articleView.theme-night .reader-topbar {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+  #articleView.theme-night {
+    background: rgba(8, 12, 24, 0.90);
+  }
+  #articleView.theme-night .reader-topbar {
+    background: rgba(8, 12, 24, 0.94);
   }
   #openLetterBtn {
     background: rgba(16, 22, 42, 0.92);
@@ -2339,8 +2399,14 @@ body.is-touch .help-grid-touch {
 
 @media (max-width: 720px), (max-height: 500px) {
   #hud {
-    padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left));
+    padding: calc(8px + var(--safe-top)) calc(10px + var(--safe-right)) 6px calc(10px + var(--safe-left));
     gap: 6px;
+  }
+  #toast {
+    top: calc(54px + var(--safe-top));
+    max-width: calc(100vw - 24px);
+    padding: 7px 14px;
+    font-size: 12.5px;
   }
   .hud-left,
   .hud-right {
@@ -2369,7 +2435,7 @@ body.is-touch .help-grid-touch {
     width: min(560px, 94vw);
   }
   .modal-card {
-    max-height: 86dvh;
+    max-height: calc(var(--app-h, 100dvh) - 28px - var(--safe-top) - var(--safe-bottom));
     padding: 18px 18px;
   }
   .article-container {
@@ -2377,7 +2443,7 @@ body.is-touch .help-grid-touch {
     padding: 28px 18px 68px;
   }
   .reader-topbar {
-    padding: 8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+    padding: 8px calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left));
     gap: 8px;
   }
   .theme-btn {
@@ -2388,6 +2454,75 @@ body.is-touch .help-grid-touch {
   .btn-link {
     padding: 8px 8px;
     font-size: 12.5px;
+  }
+}
+
+@media (max-width: 560px) {
+  .reader-topbar {
+    padding: 7px calc(10px + var(--safe-right)) 7px calc(10px + var(--safe-left));
+    gap: 6px;
+  }
+  .theme-btn {
+    min-height: 32px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+  .article-container {
+    margin: 10px 8px 28px;
+    padding: 24px clamp(14px, 4.5vw, 22px) 64px;
+  }
+  .article-body {
+    line-height: 1.88;
+  }
+  .constellation-card {
+    justify-content: center;
+    text-align: center;
+    gap: 14px;
+    padding: 18px 16px;
+  }
+  .private-note-card {
+    padding: 18px 16px;
+  }
+  .private-note-edit-bar {
+    flex-wrap: wrap;
+  }
+  .article-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .article-footer button {
+    max-width: none;
+  }
+}
+
+@media (max-width: 520px) {
+  #hud {
+    flex-wrap: wrap;
+    row-gap: 5px;
+    column-gap: 6px;
+    padding: calc(8px + var(--safe-top)) calc(8px + var(--safe-right)) 6px calc(8px + var(--safe-left));
+  }
+  .hud-left {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 5px;
+  }
+  .hud-right {
+    flex: 0 1 auto;
+    margin-left: auto;
+    gap: 5px;
+  }
+  .hud-badge,
+  .hud-btn {
+    font-size: clamp(11px, 2.9vw, 12px);
+    padding: 0 clamp(7px, 2.1vw, 10px);
+    min-height: 32px;
+    gap: 4px;
+  }
+  #chapterActBadge {
+    max-width: clamp(92px, 30vw, 132px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -2526,22 +2661,25 @@ body.is-touch .help-grid-touch {
   }
 }
 
-@media (max-height: 440px) {
+@media (orientation: landscape) and (max-height: 440px) {
+  :root {
+    --pad-w: clamp(128px, 20vw, 150px);
+    --pad-h: clamp(44px, 13.5dvh, 54px);
+    --cluster-w: clamp(152px, 24vw, 176px);
+    --cluster-h: clamp(122px, 36dvh, 144px);
+    --btn-jump: clamp(54px, 16.5dvh, 64px);
+    --btn-skill1: clamp(48px, 14.5dvh, 56px);
+    --btn-aux: clamp(42px, 12.5dvh, 48px);
+  }
   #touchControls {
-    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+    padding: 0 calc(14px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(14px + var(--safe-left));
   }
   .touch-move-pad {
-    transform: scale(0.88);
-    transform-origin: bottom left;
-    margin-bottom: 2px;
-  }
-  .touch-action-cluster {
-    transform: scale(0.86);
-    transform-origin: bottom right;
+    margin-bottom: 4px;
   }
   #actCurtain {
     justify-content: flex-start;
-    padding-top: calc(14px + env(safe-area-inset-top));
+    padding-top: calc(14px + var(--safe-top));
   }
   .curtain-line {
     margin: 8px 0;
@@ -2557,13 +2695,25 @@ body.is-touch .help-grid-touch {
   }
 }
 
+@media (pointer: coarse) and (min-width: 700px) and (min-height: 600px) {
+  :root {
+    --pad-w: 168px;
+    --pad-h: 64px;
+    --cluster-w: 204px;
+    --cluster-h: 174px;
+    --btn-jump: 74px;
+    --btn-skill1: 64px;
+    --btn-aux: 56px;
+  }
+}
+
 /* ================= 纯电影感序章《白银纪元的黄昏》（2.35:1 宽银幕） ================= */
 #prologueOverlay {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   z-index: 44;
   display: flex;
   flex-direction: column;
@@ -2764,15 +2914,43 @@ body.is-touch .help-grid-touch {
   }
 }
 
-@media (max-height: 360px) {
-  .touch-move-pad {
-    transform: scale(0.80);
-    transform-origin: left bottom;
-  }
-  .touch-action-cluster {
-    transform: scale(0.80);
-    transform-origin: right bottom;
-  }
+/* 竖屏完整体验专属样式（body.is-portrait 由引擎按 visualViewport 实时挂载） */
+body.is-portrait {
+  --pad-w: clamp(122px, 36vw, 152px);
+  --pad-h: clamp(50px, 14vw, 60px);
+  --cluster-w: clamp(146px, 44vw, 178px);
+  --cluster-h: clamp(132px, 39vw, 156px);
+  --btn-jump: clamp(56px, 16vw, 66px);
+  --btn-skill1: clamp(48px, 14vw, 58px);
+  --btn-aux: clamp(44px, 12.2vw, 50px);
+}
+body.is-portrait #touchControls {
+  padding: 0 calc(12px + var(--safe-right)) calc(22px + var(--safe-bottom)) calc(12px + var(--safe-left));
+}
+body.is-portrait .touch-move-pad {
+  margin-bottom: 12px;
+}
+body.is-portrait #hud {
+  padding: calc(10px + var(--safe-top)) calc(10px + var(--safe-right)) 6px calc(10px + var(--safe-left));
+  gap: 6px;
+}
+body.is-portrait #chapterActBadge {
+  max-width: clamp(92px, 30vw, 132px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.is-portrait .prologue-bar {
+  height: clamp(34px, 7.5dvh, 62px);
+}
+body.is-portrait .prologue-subtitle-wrap {
+  padding: 20px 18px calc(clamp(46px, 9.5dvh, 80px) + var(--safe-bottom));
+}
+body.is-portrait #prologueSceneTag {
+  top: calc(clamp(34px, 7.5dvh, 62px) + 10px);
+  max-width: calc(100vw - 150px);
+}
+body.is-portrait #openLetterBtn {
+  bottom: calc(44px + var(--safe-bottom));
 }
 
 @media (max-height: 335px) {

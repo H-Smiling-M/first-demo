@@ -47,25 +47,34 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.diegetic = new NS.DiegeticSystem(this);
       this.renderer = new NS.CoreRenderer(this);
       this.prologue = new NS.ProloguePlayer(this);
+      // 智能输入模式检测：触屏 Windows 笔记本（同时具备 hover + fine pointer）默认走键鼠，运行时按实际输入实时切换
+      const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+      const fineHover = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+      this._isTouchOnlyDevice = coarse && !fineHover;
+      this.inputMode = this._isTouchOnlyDevice ? "touch" : "keyboard";
+      this.isTouchDevice = this.inputMode === "touch";
       if (NS.AssetLoader && typeof NS.AssetLoader.init === "function") NS.AssetLoader.init();
       this.postFX = NS.WebGLPostFX
         ? new NS.WebGLPostFX(this.canvas, document.getElementById("fxCanvas"))
         : null;
+      const wantCinematic = this.saveData.gfxQualityManual
+        ? this.saveData.gfxQuality !== "light"
+        : !this.isTouchDevice && this.saveData.gfxQuality !== "light";
       if (this.postFX) {
-        this.postFX.setEnabled(this.saveData.gfxQuality !== "light");
+        this.postFX.setEnabled(wantCinematic);
       }
 
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
+      const initVv = window.visualViewport;
+      const initW = Math.max(1, Math.round((initVv && initVv.width) || window.innerWidth));
+      const initH = Math.max(1, Math.round((initVv && initVv.height) || window.innerHeight));
+      document.documentElement.style.setProperty("--app-w", `${initW}px`);
+      document.documentElement.style.setProperty("--app-h", `${initH}px`);
+      this.width = initW;
+      this.height = initH;
       this.viewScale = 1.0;
-      this.rawW = window.innerWidth;
-      this.rawH = window.innerHeight;
-      // 智能输入模式检测：触屏 Windows 笔记本（同时具备 hover + fine pointer）默认走键鼠，运行时按实际输入实时切换
-      const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
-      const fineHover = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-      this.inputMode = coarse && !fineHover ? "touch" : "keyboard";
-      this.isTouchDevice = this.inputMode === "touch";
-      this._lastFxMaxDpr = 2.0;
+      this.rawW = initW;
+      this.rawH = initH;
+      this._lastFxMaxDpr = this.isTouchDevice ? 1.25 : 2.0;
       this.rotateLocked = false;
       this._rotateLockState = false;
       this._touchUiVisible = false;
@@ -76,7 +85,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       this.finaleButtonShown = false;
       this.finaleLetterReceived = false;
       this._finaleRippleClock = 0;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2.0);
 
       if (this.isTouchDevice) {
         document.body.classList.add("is-touch");
@@ -465,12 +474,73 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       }
     }
 
+    _syncGfxQualityLabel() {
+      const gfxBtn = document.getElementById("gfxQualityBtn");
+      if (!gfxBtn) return;
+      if (!this.postFX || !this.postFX.supported) {
+        gfxBtn.textContent = "画质：轻量模式 (2D)";
+      } else {
+        gfxBtn.textContent = this.postFX.enabled ? "画质：电影光影" : "画质：轻量模式";
+      }
+    }
+
+    _bindFastTap(el, handler, ignoreSelector) {
+      if (!el || typeof handler !== "function") return;
+      let tapStartX = 0;
+      let tapStartY = 0;
+      let tapTracking = false;
+      el._lastFastTapAt = 0;
+
+      el.addEventListener("touchstart", (e) => {
+        if (ignoreSelector && e.target && e.target.closest && e.target.closest(ignoreSelector)) {
+          tapTracking = false;
+          return;
+        }
+        if (e.touches && e.touches.length === 1) {
+          tapTracking = true;
+          tapStartX = e.touches[0].clientX;
+          tapStartY = e.touches[0].clientY;
+        } else {
+          tapTracking = false;
+        }
+      }, { passive: true });
+
+      el.addEventListener("touchend", (e) => {
+        if (!tapTracking) return;
+        tapTracking = false;
+        if (ignoreSelector && e.target && e.target.closest && e.target.closest(ignoreSelector)) return;
+        const ct = e.changedTouches && e.changedTouches[0];
+        if (!ct) return;
+        if (Math.hypot(ct.clientX - tapStartX, ct.clientY - tapStartY) < 22) {
+          el._lastFastTapAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+          e.preventDefault();
+          handler(e);
+        }
+      }, { passive: false });
+
+      el.addEventListener("touchcancel", () => {
+        tapTracking = false;
+      }, { passive: true });
+
+      el.addEventListener("click", (e) => {
+        if (ignoreSelector && e.target && e.target.closest && e.target.closest(ignoreSelector)) return;
+        const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (nowMs - (el._lastFastTapAt || 0) < 480) return;
+        handler(e);
+      });
+    }
+
     setInputMode(mode) {
       if (mode !== "touch" && mode !== "keyboard") return;
       if (mode === this.inputMode) return;
       this.inputMode = mode;
       this.isTouchDevice = mode === "touch";
       document.body.classList.toggle("is-touch", this.isTouchDevice);
+
+      if (this.isTouchDevice && !this.saveData.gfxQualityManual && this.postFX && this.postFX.enabled) {
+        this.postFX.setEnabled(false);
+        this._syncGfxQualityLabel();
+      }
 
       const curtainBtn = document.getElementById("curtainContinueBtn");
       if (curtainBtn) curtainBtn.textContent = this.isTouchDevice ? "点击画面继续旅程 →" : "按 Space / Enter 或点击继续 →";
@@ -483,8 +553,8 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (tipEl && chCfg) tipEl.innerHTML = `<strong>本章核心：</strong>${this.getHelpTipText(chCfg)}`;
       }
 
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 2.0);
-      const nextFxMaxDpr = 2.0;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2.0);
+      const nextFxMaxDpr = this.isTouchDevice ? 1.25 : 2.0;
       const needResize = nextDpr !== this.dpr || nextFxMaxDpr !== this._lastFxMaxDpr;
       this._syncRotateGate();
       this._syncTouchUi();
@@ -503,17 +573,27 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         return;
       }
 
-      const rawW = window.innerWidth;
-      const rawH = window.innerHeight;
-      const isCompact = rawW < 860 || rawH < 500;
+      const vv = window.visualViewport;
+      const rawW = Math.max(1, Math.round((vv && vv.width) || window.innerWidth));
+      const rawH = Math.max(1, Math.round((vv && vv.height) || window.innerHeight));
+      document.documentElement.style.setProperty("--app-w", `${rawW}px`);
+      document.documentElement.style.setProperty("--app-h", `${rawH}px`);
+      const isPortrait = rawH > rawW;
+      const isCompact = !isPortrait && (rawW < 860 || rawH < 500);
       this.rawW = rawW;
       this.rawH = rawH;
-      // 触屏与桌面一致按最高 2× 渲染：高分屏手机上后处理输出与画布都不再降采样发糊
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2.0);
-      this._lastFxMaxDpr = 2.0;
+      this.isPortrait = isPortrait;
+      document.body.classList.toggle("is-portrait", isPortrait);
 
-      if (isCompact) {
-        this.viewScale = clamp(Math.min(rawW / 780, rawH / 460), 0.56, 1.0);
+      // 触屏端收敛 DPR 减轻微信 XWeb / 手机 GPU 压力；桌面端保持 2.0× 超清渲染
+      const maxDpr = this.isTouchDevice ? 1.5 : 2.0;
+      this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      this._lastFxMaxDpr = this.isTouchDevice ? 1.25 : 2.0;
+
+      if (isPortrait) {
+        this.viewScale = clamp(rawW / 600, 0.56, 0.85);
+      } else if (isCompact) {
+        this.viewScale = clamp(Math.min(rawW / 780, rawH / 520), 0.56, 1.0);
       } else if (rawH > 820) {
         const scaleByH = clamp(rawH / 760, 1.0, 1.65);
         const maxScaleByW = Math.max(1.0, rawW / 980);
@@ -540,11 +620,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       });
     }
 
-    // 触屏设备竖屏时，除长文阅读器外一律锁入「请横屏」门帘并冻结物理（封面同样纳入：竖屏下双栏封面排不开）
+    // 已全面开放竖屏体验：不再以门帘锁死任何界面
     _shouldLockPortrait() {
-      if (!this.isTouchDevice) return false;
-      if (this.state === "article") return false;
-      return window.innerHeight > window.innerWidth;
+      return false;
     }
 
     _syncRotateGate() {
@@ -609,22 +687,50 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
     bindEvents() {
       window.addEventListener("resize", () => this._scheduleResize());
-      // iOS Safari 旋屏后 innerWidth / innerHeight 存在延迟，补两次延迟校正
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+        window.visualViewport.addEventListener("resize", () => this._scheduleResize());
+      }
+      // iOS Safari / 微信旋屏后视口存在延迟，补两次延迟校正
       window.addEventListener("orientationchange", () => {
         this._scheduleResize();
         setTimeout(() => this.resize(), 140);
         setTimeout(() => this.resize(), 420);
       });
 
-      const unlockOnce = () => {
+      // 持续轻量解锁音频，直到 AudioContext 真正进入 running 状态（解决 iOS / 微信首次交互未解锁）
+      const tryUnlockAudio = () => {
         this.sound.init();
+        if (this.sound.ctx && this.sound.ctx.state === "running") {
+          window.removeEventListener("touchstart", tryUnlockAudio);
+          window.removeEventListener("touchend", tryUnlockAudio);
+          window.removeEventListener("pointerdown", tryUnlockAudio);
+          window.removeEventListener("keydown", tryUnlockAudio);
+        }
       };
-      window.addEventListener("pointerdown", unlockOnce, { once: true, passive: true });
-      window.addEventListener("keydown", unlockOnce, { once: true, passive: true });
+      window.addEventListener("touchstart", tryUnlockAudio, { passive: true });
+      window.addEventListener("touchend", tryUnlockAudio, { passive: true });
+      window.addEventListener("pointerdown", tryUnlockAudio, { passive: true });
+      window.addEventListener("keydown", tryUnlockAudio, { passive: true });
+
+      window.addEventListener("touchstart", () => this.setInputMode("touch"), { passive: true });
       window.addEventListener("pointerdown", (e) => {
-        if (e.pointerType === "touch") this.setInputMode("touch");
-        else if (e.pointerType === "mouse") this.setInputMode("keyboard");
+        if (e.pointerType === "touch") {
+          this.setInputMode("touch");
+        } else if (e.pointerType === "mouse" && !this._isTouchOnlyDevice) {
+          // 纯触控设备上忽略安卓微信兼容派发的合成 mouse 事件，防止误藏触控键
+          this.setInputMode("keyboard");
+        }
       }, { passive: true });
+
+      // 游玩 / 序章 / 演出态拦截非滚动区 touchmove，屏蔽微信下拉露底、双指缩放与边缘误触
+      document.addEventListener("touchmove", (e) => {
+        if (!["playing", "prologue", "embrace", "merging", "finale"].includes(this.state)) return;
+        const tgt = e.target;
+        if (tgt && tgt.closest && tgt.closest("#articleView, #startOverlay, #insightsModal, #helpModal, #sculptModal, #choiceOverlay, #actCurtain, #hud")) {
+          return;
+        }
+        e.preventDefault();
+      }, { passive: false });
 
       const hud = document.getElementById("hud");
       hud.addEventListener("mouseenter", () => {
@@ -644,7 +750,9 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (btn && typeof btn.blur === "function") btn.blur();
       });
 
-      this.canvas.addEventListener("pointerdown", () => {
+      this.canvas.addEventListener("pointerdown", (e) => {
+        // 触屏端严禁调用 canvas.focus()，防止 iOS / 微信 WKWebView 切焦点掐断多指触控
+        if (e.pointerType === "touch" || this.inputMode === "touch") return;
         if (this.state !== "article") this._focusGameSurface();
       });
       this.canvas.addEventListener("contextmenu", (e) => {
@@ -792,105 +900,326 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         if (e.code === "KeyE") this.keys.interact = false;
       });
 
-      // 序幕故事卡、回响继续按钮与竖屏提示
+      // 序幕故事卡、回响继续按钮与竖屏/微信低延迟轻触
       this.canvas.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "touch") return;
         if (this.state === "playing" && this.diegetic && this.diegetic.isWatchingLandmark()) {
           e.preventDefault();
           this.diegetic.skipLandmarkWatch();
         }
       });
 
-      document.getElementById("actCurtain").addEventListener("click", () => {
+      this._bindFastTap(document.getElementById("actCurtain"), () => {
         this.sound.init();
         this.dismissActCurtain();
       });
-      document.getElementById("choiceOverlay").addEventListener("click", (e) => {
-        if (e.target.closest(".choice-btn") || e.target.closest("#choiceContinueBtn")) return;
-        if (this.diegetic.isTyping()) {
-          this.diegetic.finishTypewriter();
-        }
-      });
-      document.getElementById("choiceContinueBtn").addEventListener("click", () => {
+      this._bindFastTap(
+        document.getElementById("choiceOverlay"),
+        () => {
+          if (this.diegetic.isTyping()) {
+            this.diegetic.finishTypewriter();
+          }
+        },
+        ".choice-btn, #choiceContinueBtn"
+      );
+      this._bindFastTap(document.getElementById("choiceContinueBtn"), () => {
         this.diegetic.handleChoiceAdvance();
       });
-      document.getElementById("openLetterBtn").addEventListener("click", () => {
+      this._bindFastTap(document.getElementById("openLetterBtn"), () => {
         this.openArticle();
       });
       const touchControlsEl = document.getElementById("touchControls");
       touchControlsEl.addEventListener("contextmenu", (e) => e.preventDefault());
 
-      const clearAllTouchVisuals = () => {
-        const pad = document.getElementById("touchMovePad");
-        if (pad) pad.classList.remove("active-left", "active-right");
+      const movePad = document.getElementById("touchMovePad");
+      const actionBtnEls = {
+        jump: document.getElementById("btnJump"),
+        skill1: document.getElementById("btnSkill1"),
+        skill2: document.getElementById("btnSkill2"),
+        interact: document.getElementById("btnInteract")
+      };
+
+      // 原生多点 Touch Events 全量对账引擎（零 setPointerCapture，彻底根治微信断触与卡键）
+      const touchBindings = new Map();
+      const touchHeld = {
+        left: false,
+        right: false,
+        jump: false,
+        skill1: false,
+        skill2: false,
+        interact: false
+      };
+
+      const applyTouchRoleEdge = (role, pressed) => {
+        if (role === "jump") {
+          if (pressed && !touchHeld.jump) {
+            if (this.state === "playing" && !this.respawnAnim.active) {
+              if (!this.keys.jump) this.jumpJustPressed = true;
+              this.keys.jump = true;
+            }
+          } else if (!pressed && touchHeld.jump) {
+            this.keys.jump = false;
+          }
+          touchHeld.jump = pressed;
+          if (actionBtnEls.jump) actionBtnEls.jump.classList.toggle("pressed", pressed);
+        } else if (role === "skill1") {
+          if (pressed && !touchHeld.skill1) {
+            this.keys.skill1 = true;
+            this._handleSkillPress("skill1");
+          } else if (!pressed && touchHeld.skill1) {
+            this.keys.skill1 = false;
+            this._handleSkillRelease("skill1");
+          }
+          touchHeld.skill1 = pressed;
+          if (actionBtnEls.skill1) actionBtnEls.skill1.classList.toggle("pressed", pressed);
+        } else if (role === "skill2") {
+          if (pressed && !touchHeld.skill2) {
+            this.keys.skill2 = true;
+            this._handleSkillPress("skill2");
+          } else if (!pressed && touchHeld.skill2) {
+            this.keys.skill2 = false;
+            this._handleSkillRelease("skill2");
+          }
+          touchHeld.skill2 = pressed;
+          if (actionBtnEls.skill2) actionBtnEls.skill2.classList.toggle("pressed", pressed);
+        } else if (role === "interact") {
+          if (pressed && !touchHeld.interact) {
+            this._handleInteractDown();
+          } else if (!pressed && touchHeld.interact) {
+            this.keys.interact = false;
+          }
+          touchHeld.interact = pressed;
+          if (actionBtnEls.interact) actionBtnEls.interact.classList.toggle("pressed", pressed);
+        }
+      };
+
+      const releaseAllTouchKeys = () => {
+        touchBindings.clear();
+        if (touchHeld.left || touchHeld.right) {
+          this.keys.left = false;
+          this.keys.right = false;
+          touchHeld.left = false;
+          touchHeld.right = false;
+        }
+        applyTouchRoleEdge("jump", false);
+        applyTouchRoleEdge("skill1", false);
+        applyTouchRoleEdge("skill2", false);
+        applyTouchRoleEdge("interact", false);
+        if (movePad) movePad.classList.remove("active-left", "active-right");
         document.querySelectorAll(".touch-btn.pressed").forEach((b) => b.classList.remove("pressed"));
       };
-      this._clearTouchVisuals = clearAllTouchVisuals;
+      this._clearTouchVisuals = releaseAllTouchKeys;
 
-      // 左手一体式滑动方向垫（Pointer Events + setPointerCapture，不离屏无缝切换左右）
-      const movePad = document.getElementById("touchMovePad");
-      let movePointerId = null;
-      const updateMovePad = (clientX) => {
-        const rect = movePad.getBoundingClientRect();
-        const mid = rect.left + rect.width * 0.5;
+      const matchActionButton = (x, y) => {
+        let bestRole = null;
+        let bestDist = Infinity;
+        const padHalo = 22;
+        ["jump", "skill1", "skill2", "interact"].forEach((role) => {
+          const el = actionBtnEls[role];
+          if (!el || el.offsetParent === null || el.style.display === "none") return;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return;
+          const cx = r.left + r.width * 0.5;
+          const cy = r.top + r.height * 0.5;
+          const radius = Math.max(r.width, r.height) * 0.5 + padHalo;
+          const d = Math.hypot(x - cx, y - cy);
+          if (d <= radius && d < bestDist) {
+            bestDist = d;
+            bestRole = role;
+          }
+        });
+        return bestRole;
+      };
+
+      const getMovePadMidX = () => {
+        if (!movePad) return this.rawW * 0.2;
+        const r = movePad.getBoundingClientRect();
+        if (r.width > 0) return r.left + r.width * 0.5;
+        return 92;
+      };
+
+      const isInMoveZone = (x, y) => {
+        if (movePad) {
+          const r = movePad.getBoundingClientRect();
+          if (r.width > 0 && x >= r.left - 36 && x <= r.right + 36 && y >= r.top - 36 && y <= r.bottom + 36) {
+            return true;
+          }
+        }
+        const minY = this.rawH * (this.isPortrait ? 0.52 : 0.34);
+        return x <= this.rawW * 0.46 && y >= minY;
+      };
+
+      const reconcileTouches = (touchList) => {
+        if (this.state !== "playing" || this.inputMode !== "touch") {
+          releaseAllTouchKeys();
+          return;
+        }
+        const liveIds = new Set();
+        const midX = getMovePadMidX();
+        for (let i = 0; i < touchList.length; i++) {
+          const t = touchList[i];
+          liveIds.add(t.identifier);
+          if (!touchBindings.has(t.identifier)) {
+            const btnRole = matchActionButton(t.clientX, t.clientY);
+            if (btnRole) {
+              touchBindings.set(t.identifier, { role: btnRole, anchorX: t.clientX, lastDir: 0 });
+            } else if (isInMoveZone(t.clientX, t.clientY)) {
+              const initDir = t.clientX < midX ? -1 : 1;
+              touchBindings.set(t.identifier, { role: "move", anchorX: midX, lastDir: initDir });
+            }
+          }
+        }
+
+        // 实时删除已消失的触点（杜绝微信丢事件导致的永久卡键）
+        for (const id of Array.from(touchBindings.keys())) {
+          if (!liveIds.has(id)) touchBindings.delete(id);
+        }
+
+        const nextHeld = { left: false, right: false, jump: false, skill1: false, skill2: false, interact: false };
+        let activeMoveTouch = null;
+        let activeMoveBind = null;
+
+        for (let i = 0; i < touchList.length; i++) {
+          const t = touchList[i];
+          const b = touchBindings.get(t.identifier);
+          if (!b) continue;
+          if (b.role === "move") {
+            activeMoveTouch = t;
+            activeMoveBind = b;
+          } else {
+            nextHeld[b.role] = true;
+          }
+        }
+
+        if (activeMoveTouch && activeMoveBind) {
+          const dx = activeMoveTouch.clientX - midX;
+          let dir = activeMoveBind.lastDir || (dx < 0 ? -1 : 1);
+          // ±10px 中心迟滞防抖，滑过中线无缝换向
+          if (dx < -10) dir = -1;
+          else if (dx > 10) dir = 1;
+          activeMoveBind.lastDir = dir;
+          nextHeld.left = dir < 0;
+          nextHeld.right = dir > 0;
+        }
+
+        if (nextHeld.left !== touchHeld.left || nextHeld.right !== touchHeld.right) {
+          touchHeld.left = nextHeld.left;
+          touchHeld.right = nextHeld.right;
+          this.keys.left = nextHeld.left;
+          this.keys.right = nextHeld.right;
+          if (movePad) {
+            movePad.classList.toggle("active-left", nextHeld.left);
+            movePad.classList.toggle("active-right", nextHeld.right);
+          }
+        }
+        applyTouchRoleEdge("jump", nextHeld.jump);
+        applyTouchRoleEdge("skill1", nextHeld.skill1);
+        applyTouchRoleEdge("skill2", nextHeld.skill2);
+        applyTouchRoleEdge("interact", nextHeld.interact);
+      };
+
+      window.addEventListener("touchstart", (e) => {
+        if (this.state !== "playing") return;
+        const tgt = e.target;
+        if (tgt && tgt.closest && tgt.closest("#hud, #helpModal, #insightsModal, #sculptModal, #choiceOverlay, #actCurtain, #articleView")) {
+          return;
+        }
+        if (this.diegetic && this.diegetic.isWatchingLandmark()) {
+          e.preventDefault();
+          this.diegetic.skipLandmarkWatch();
+          return;
+        }
+        let hitControl = false;
+        const inTouchWrap = tgt && tgt.closest && tgt.closest("#touchControls");
+        if (inTouchWrap) {
+          hitControl = true;
+        } else if (e.changedTouches) {
+          for (let i = 0; i < e.changedTouches.length; i++) {
+            const ct = e.changedTouches[i];
+            if (matchActionButton(ct.clientX, ct.clientY) || isInMoveZone(ct.clientX, ct.clientY)) {
+              hitControl = true;
+              break;
+            }
+          }
+        }
+        if (hitControl) {
+          e.preventDefault();
+          this.sound.init();
+          this.setInputMode("touch");
+          reconcileTouches(e.touches);
+        }
+      }, { passive: false });
+
+      window.addEventListener("touchmove", (e) => {
+        if (touchBindings.size === 0) return;
+        e.preventDefault();
+        reconcileTouches(e.touches);
+      }, { passive: false });
+
+      window.addEventListener("touchend", (e) => {
+        if (touchBindings.size === 0) return;
+        reconcileTouches(e.touches);
+      }, { passive: false });
+
+      window.addEventListener("touchcancel", (e) => {
+        if (touchBindings.size === 0) return;
+        reconcileTouches(e.touches);
+      }, { passive: false });
+
+      // 桌面非触屏鼠标 / 手写笔兼容回退（无 setPointerCapture，严禁拦截 touch 事件以免重复触发）
+      let mouseMoveActive = false;
+      const updateMouseMovePad = (clientX) => {
+        const mid = getMovePadMidX();
         const goLeft = clientX < mid;
         this.keys.left = goLeft;
         this.keys.right = !goLeft;
         movePad.classList.toggle("active-left", goLeft);
         movePad.classList.toggle("active-right", !goLeft);
       };
-      const releaseMovePad = (e) => {
-        if (movePointerId === null || (e && e.pointerId !== movePointerId)) return;
-        movePointerId = null;
+      movePad.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "touch") return;
+        e.preventDefault();
+        this.sound.init();
+        mouseMoveActive = true;
+        updateMouseMovePad(e.clientX);
+      });
+      movePad.addEventListener("pointermove", (e) => {
+        if (!mouseMoveActive || e.pointerType === "touch") return;
+        updateMouseMovePad(e.clientX);
+      });
+      const endMouseMove = (e) => {
+        if (!mouseMoveActive || (e && e.pointerType === "touch")) return;
+        mouseMoveActive = false;
         this.keys.left = false;
         this.keys.right = false;
         movePad.classList.remove("active-left", "active-right");
       };
-      movePad.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        this.sound.init();
-        if (movePointerId !== null) return;
-        movePointerId = e.pointerId;
-        if (typeof movePad.setPointerCapture === "function") {
-          try { movePad.setPointerCapture(e.pointerId); } catch (err) {}
-        }
-        updateMovePad(e.clientX);
-      });
-      movePad.addEventListener("pointermove", (e) => {
-        if (e.pointerId !== movePointerId) return;
-        e.preventDefault();
-        updateMovePad(e.clientX);
-      });
-      movePad.addEventListener("pointerup", releaseMovePad);
-      movePad.addEventListener("pointercancel", releaseMovePad);
-      movePad.addEventListener("lostpointercapture", releaseMovePad);
+      window.addEventListener("pointerup", endMouseMove);
+      window.addEventListener("pointercancel", endMouseMove);
 
-      // 右手独立多点触控动作按键（每键独立追踪 pointerId，互不打断）
-      const bindPointerButton = (id, onDown, onUp) => {
+      const bindMouseButton = (id, onDown, onUp) => {
         const el = document.getElementById(id);
-        let activePointerId = null;
+        if (!el) return;
+        let held = false;
         const end = (e) => {
-          if (activePointerId === null || (e && e.pointerId !== activePointerId)) return;
-          activePointerId = null;
+          if (!held || (e && e.pointerType === "touch")) return;
+          held = false;
           el.classList.remove("pressed");
           if (onUp) onUp();
         };
         el.addEventListener("pointerdown", (e) => {
+          if (e.pointerType === "touch") return;
           e.preventDefault();
           this.sound.init();
-          if (activePointerId !== null) return;
-          activePointerId = e.pointerId;
-          if (typeof el.setPointerCapture === "function") {
-            try { el.setPointerCapture(e.pointerId); } catch (err) {}
-          }
+          held = true;
           el.classList.add("pressed");
           onDown();
         });
-        el.addEventListener("pointerup", end);
-        el.addEventListener("pointercancel", end);
-        el.addEventListener("lostpointercapture", end);
+        window.addEventListener("pointerup", end);
+        window.addEventListener("pointercancel", end);
       };
 
-      bindPointerButton(
+      bindMouseButton(
         "btnJump",
         () => {
           if (this.state !== "playing" || this.respawnAnim.active) return;
@@ -899,7 +1228,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         },
         () => (this.keys.jump = false)
       );
-      bindPointerButton(
+      bindMouseButton(
         "btnSkill1",
         () => {
           this.keys.skill1 = true;
@@ -910,7 +1239,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           this._handleSkillRelease("skill1");
         }
       );
-      bindPointerButton(
+      bindMouseButton(
         "btnSkill2",
         () => {
           this.keys.skill2 = true;
@@ -921,7 +1250,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           this._handleSkillRelease("skill2");
         }
       );
-      bindPointerButton("btnInteract", () => this._handleInteractDown(), () => (this.keys.interact = false));
+      bindMouseButton("btnInteract", () => this._handleInteractDown(), () => (this.keys.interact = false));
 
       // 封面按钮
       document.getElementById("continueBtn").addEventListener("click", () => {
@@ -947,16 +1276,19 @@ window.MirrorStarlake = window.MirrorStarlake || {};
 
       const prologueOverlay = document.getElementById("prologueOverlay");
       if (prologueOverlay) {
-        prologueOverlay.addEventListener("click", () => {
-          this.sound.init();
-          this.prologue.handleAdvance();
-        });
+        this._bindFastTap(
+          prologueOverlay,
+          () => {
+            this.sound.init();
+            this.prologue.handleAdvance();
+          },
+          "#prologueSkipBtn"
+        );
       }
       const prologueSkipBtn = document.getElementById("prologueSkipBtn");
       if (prologueSkipBtn) {
-        prologueSkipBtn.addEventListener("click", (e) => {
+        this._bindFastTap(prologueSkipBtn, (e) => {
           e.stopPropagation();
-          e.preventDefault();
           this.sound.init();
           this.prologue.skip();
         });
@@ -989,14 +1321,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       document.getElementById("closeHelpBtn").addEventListener("click", () => this.closeHelpModal());
       const gfxBtn = document.getElementById("gfxQualityBtn");
       if (gfxBtn) {
-        const syncGfxLabel = () => {
-          if (!this.postFX || !this.postFX.supported) {
-            gfxBtn.textContent = "画质：轻量模式 (2D)";
-          } else {
-            gfxBtn.textContent = this.postFX.enabled ? "画质：电影光影" : "画质：轻量模式";
-          }
-        };
-        syncGfxLabel();
+        this._syncGfxQualityLabel();
         gfxBtn.addEventListener("click", () => {
           if (!this.postFX || !this.postFX.supported) {
             this.showToast("当前环境不支持 WebGL2，已自动使用轻量 2D 模式");
@@ -1004,10 +1329,11 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           }
           const next = this.postFX.enabled ? "light" : "cinematic";
           this.saveData.gfxQuality = next;
+          this.saveData.gfxQualityManual = true;
           this.postFX.setEnabled(next === "cinematic");
           if (next === "cinematic") this.postFX.resize(this.rawW, this.rawH, this._lastFxMaxDpr);
           NS.SaveManager.save(this.saveData, true);
-          syncGfxLabel();
+          this._syncGfxQualityLabel();
           this.showToast(next === "cinematic" ? "✦ 已切换为电影光影 (WebGL2)" : "已切换为轻量模式 (2D)");
         });
       }
@@ -1142,19 +1468,18 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       const prev = this.saveData || {};
       const next = NS.SaveManager.getDefault();
       if (prev.gfxQuality) next.gfxQuality = prev.gfxQuality;
+      if (prev.gfxQualityManual) next.gfxQualityManual = prev.gfxQualityManual;
       if (prev.readerTheme) next.readerTheme = prev.readerTheme;
       if (prev.readerFontSize) next.readerFontSize = prev.readerFontSize;
       this.saveData = next;
+      const wantCinematic = next.gfxQualityManual
+        ? next.gfxQuality !== "light"
+        : !this.isTouchDevice && next.gfxQuality !== "light";
       if (this.postFX) {
-        this.postFX.setEnabled(next.gfxQuality !== "light");
-        if (next.gfxQuality !== "light") this.postFX.resize(this.rawW, this.rawH, this._lastFxMaxDpr);
+        this.postFX.setEnabled(wantCinematic);
+        if (wantCinematic) this.postFX.resize(this.rawW, this.rawH, this._lastFxMaxDpr);
       }
-      const gfxBtn = document.getElementById("gfxQualityBtn");
-      if (gfxBtn && this.postFX) {
-        gfxBtn.textContent = !this.postFX.supported
-          ? "画质：轻量模式 (2D)"
-          : this.postFX.enabled ? "画质：电影光影" : "画质：轻量模式";
-      }
+      this._syncGfxQualityLabel();
       this.applyReaderPrefs();
     }
 
@@ -2717,8 +3042,12 @@ window.MirrorStarlake = window.MirrorStarlake || {};
         this.currentChapter.postUpdate(this, dt, rawDt);
       }
 
-      // 相机平滑追踪（平滑前瞻消除转身硬拽，支持垂直高塔追逐与水平横版）
-      const desiredLookX = p.facing * 44;
+      // 相机平滑追踪（平滑前瞻消除转身硬拽，适配竖屏 / 矮横屏构图与垂直高塔追逐）
+      const isPortraitCam = this.rawH > this.rawW;
+      const isCompactLandscape = !isPortraitCam && this.rawH < 500;
+      const camXRatio = isPortraitCam ? 0.34 : 0.38;
+      const camYRatio = isPortraitCam ? 0.44 : (isCompactLandscape ? 0.52 : 0.56);
+      const desiredLookX = p.facing * (isPortraitCam ? 36 : 44);
       this.camera.lookX = lerp(
         this.camera.lookX !== undefined ? this.camera.lookX : desiredLookX,
         desiredLookX,
@@ -2726,14 +3055,14 @@ window.MirrorStarlake = window.MirrorStarlake || {};
       );
       const lookX = this.camera.lookX;
       const targetCamX = clamp(
-        p.x + lookX + this.camera.focusBiasX - this.width * 0.38,
+        p.x + lookX + this.camera.focusBiasX - this.width * camXRatio,
         this.level.camMinX !== undefined ? this.level.camMinX : -120,
         Math.max(this.level.camMinX !== undefined ? this.level.camMinX : -120, this.level.worldWidth - this.width + 120)
       );
       let targetCamY;
       if (this.level.verticalCam) {
         this.camera.anchorY = p.y;
-        targetCamY = p.y + this.camera.focusBiasY - this.height * 0.56;
+        targetCamY = p.y + this.camera.focusBiasY - this.height * camYRatio;
       } else {
         if (this.camera.anchorY === undefined) this.camera.anchorY = p.y;
         if (p.grounded) {
@@ -2742,7 +3071,7 @@ window.MirrorStarlake = window.MirrorStarlake || {};
           if (p.y < this.camera.anchorY - 115) this.camera.anchorY = p.y + 115;
           else if (p.y > this.camera.anchorY + 58) this.camera.anchorY = p.y - 58;
         }
-        targetCamY = this.camera.anchorY + this.camera.focusBiasY - this.height * 0.56;
+        targetCamY = this.camera.anchorY + this.camera.focusBiasY - this.height * camYRatio;
       }
       if (this.level.camMaxY !== undefined) targetCamY = Math.min(this.level.camMaxY, targetCamY);
       if (this.level.camMinY !== undefined) targetCamY = Math.max(this.level.camMinY, targetCamY);
