@@ -1385,6 +1385,40 @@ a {
   margin-top: 6px;
 }
 
+/* ---------- 首页致谢 ---------- */
+.thanks {
+  padding: 96px 0 24px;
+  text-align: center;
+}
+
+.thanks::before {
+  content: "";
+  display: block;
+  width: 180px;
+  height: 1px;
+  margin: 0 auto 26px;
+  background: linear-gradient(90deg, transparent, rgba(229, 195, 126, 0.55), transparent);
+}
+
+.thanks-mark {
+  margin: 0 0 16px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--lamp);
+  text-shadow: 0 0 18px rgba(245, 210, 140, 0.8);
+}
+
+.thanks-text {
+  margin: 0 auto;
+  max-width: 32em;
+  font-family: var(--font-serif);
+  font-size: clamp(17px, 2vw, 20px);
+  line-height: 2.1;
+  letter-spacing: 0.1em;
+  color: var(--paper);
+  text-shadow: 0 0 30px rgba(229, 195, 126, 0.22);
+}
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 640px) {
   .header-inner {
@@ -1475,6 +1509,16 @@ a {
   .hero-actions .btn {
     padding: 11px 24px;
     font-size: 14px;
+  }
+
+  .thanks {
+    padding: 68px 0 16px;
+  }
+
+  .thanks-text {
+    font-size: 16px;
+    line-height: 2.05;
+    letter-spacing: 0.06em;
   }
 
   .work {
