@@ -1,0 +1,82 @@
+---
+import fs from "node:fs";
+import path from "node:path";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SITE, url } from "../consts";
+
+const localGame = path.join(process.cwd(), "public", "games", "starlake", "index.html");
+const hasLocalGame = fs.existsSync(localGame);
+---
+
+<BaseLayout title="作品" description="《星湖来信 · 划痕与潮汐》——一份可以亲手玩到的生日礼物。">
+  <div class="wrap page-head">
+    <p class="page-kicker">✦ WORKS</p>
+    <h1 class="page-title">作品</h1>
+    <div class="orn-divider" aria-hidden="true">✦</div>
+    <p class="page-desc">做过的东西不多，但每一件都认真对待。</p>
+  </div>
+
+  <section class="wrap work">
+    <div class="work-head">
+      <p class="work-tag">互动叙事 · 网页游戏</p>
+      <h2 class="work-title">星湖来信 · 划痕与潮汐</h2>
+      <p class="work-en">LETTER FROM THE STARLAKE · SCARS &amp; TIDES</p>
+      <p class="work-desc">
+        当白银圣城的太阳金轮骤然停摆，卸下铁甲的骑士「玲」穿过冷雨、暮海与星湖，在旅途尽头拆开一封来自冬夜的来信。
+        五段旅程、三种操作动词，画面与配乐全部由代码和手绘贴图生成——一份可以亲手玩到的生日礼物。
+      </p>
+    </div>
+
+    {
+      hasLocalGame ? (
+        <>
+          <div class="game-shell">
+            <div class="game-frame" id="gameFrame">
+              <iframe src={url("/games/starlake/index.html")} title="星湖来信 · 划痕与潮汐" allow="fullscreen; autoplay" allowfullscreen></iframe>
+            </div>
+          </div>
+
+          <div class="stage-actions">
+            <button class="pill-btn" id="fsBtn" type="button">全屏游玩 <span aria-hidden="true">⛶</span></button>
+            <a class="pill-btn" href={SITE.gameLink} target="_blank" rel="noopener">在线试玩 <span aria-hidden="true">↗</span></a>
+          </div>
+        </>
+      ) : (
+        <div class="game-slot">
+          <p class="game-slot-title">站内直玩位已预留</p>
+          <p class="game-slot-desc">
+            把游戏文件放进 <code>public/games/starlake/</code> 后重新构建，这里会自动出现游戏窗口；在那之前可以先点上面「在线试玩」。
+          </p>
+          <div class="stage-actions">
+            <a class="pill-btn" href={SITE.gameLink} target="_blank" rel="noopener">在线试玩 <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+      )
+    }
+  </section>
+</BaseLayout>
+
+<script>
+  const gameUrl = import.meta.env.BASE_URL + "games/starlake/index.html";
+  const fsBtn = document.getElementById("fsBtn");
+  const frame = document.getElementById("gameFrame");
+  fsBtn?.addEventListener("click", () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.();
+      return;
+    }
+    const req = frame && (frame.requestFullscreen || frame.webkitRequestFullscreen);
+    if (!req) {
+      window.open(gameUrl, "_blank");
+      return;
+    }
+    try {
+      const res = req.call(frame);
+      if (res && typeof res.catch === "function") {
+        res.catch(() => window.open(gameUrl, "_blank"));
+      }
+    } catch (e) {
+      window.open(gameUrl, "_blank");
+    }
+  });
+</script>

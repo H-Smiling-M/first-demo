@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>星湖来信 · 划痕与潮汐</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 主渲染画布 -->
+  <canvas id="gameCanvas" tabindex="0" aria-label="互动游戏画布"></canvas>
+  <canvas id="fxCanvas" aria-hidden="true"></canvas>
+
+  <!-- 顶部 HUD（游玩 3 秒无操作自动淡隐至 opacity 0.22，悬停或事件触发时渐显） -->
+  <header id="hud" aria-live="polite">
+    <div class="hud-left">
+      <div class="hud-badge hud-act" id="chapterActBadge">第一章 · 幕一</div>
+      <div class="hud-badge hud-state" id="chapterStateBadge" style="display:none;">
+        <span class="state-dot" id="chapterStateDot"></span>
+        <span id="chapterStateText"></span>
+      </div>
+      <div class="hud-badge hud-sub-state" id="chapterSubBadge" style="display:none;">
+        <span class="state-dot" id="chapterSubDot"></span>
+        <span id="chapterSubText"></span>
+      </div>
+      <div class="hud-badge hud-shard" title="三章累计隐藏星屑">
+        <span class="shard-icon">✦</span>
+        <span id="shardCount">0 / 9</span>
+      </div>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn" id="insightsBtn" type="button">旅途拾遗 (0)</button>
+      <button class="hud-btn" id="helpBtn" type="button" title="操作指南与暂停 (Esc)">指南</button>
+      <button class="hud-btn" id="muteBtn" type="button" title="切换音效与动态音景">♪ 音景</button>
+      <button class="hud-btn hud-btn-accent" id="skipBtn" type="button">直达长文</button>
+    </div>
+  </header>
+
+  <!-- 轻量能力/事件吐司提示 -->
+  <div id="toast" role="status"></div>
+
+  <!-- 手机竖屏 · 请横屏门帘（仅触屏设备且进入游玩/序章/演出时由引擎自动显隐，旋转后自动继续） -->
+  <div id="rotateGate" role="dialog" aria-modal="true" aria-label="请横屏游玩">
+    <div class="rotate-gate-inner">
+      <div class="rotate-phone" aria-hidden="true">
+        <svg viewBox="0 0 72 72" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="24" y="9" width="24" height="54" rx="5.5" />
+          <line x1="33" y1="55" x2="39" y2="55" />
+          <path d="M9 30 A22 22 0 0 1 26 11" />
+          <path d="M20 8 L26 11 L22.5 17" />
+        </svg>
+      </div>
+      <div class="rotate-gate-title">请横屏游玩</div>
+      <p class="rotate-gate-desc">《星湖来信》是一段横屏旅途。<br />把手机横过来，夜色会展开得更宽。</p>
+      <div class="rotate-gate-hint">✦ 旋转后自动继续</div>
+    </div>
+  </div>
+
+  <!-- 自动存档指示器 -->
+  <div id="saveIndicator">✦ 已自动存档</div>
+
+  <!-- 开场《星湖来信》活绘本双栏封面（五段式「旅途星轨」响应式布局） -->
+  <section id="startOverlay" aria-label="星湖来信主封面">
+    <div class="start-shell">
+      <div class="cover-hero">
+        <div class="start-tag">SCARS &amp; TIDES · 2026</div>
+        <h1 class="start-title">星湖来信</h1>
+        <div class="start-en-title">LETTER FROM THE STARLAKE</div>
+        <div class="start-sub-pill"><span class="sub-orn-star" aria-hidden="true">✦</span><span>划痕、潮汐与此刻</span><span class="sub-orn-star" aria-hidden="true">✦</span></div>
+        <p class="start-subtitle">
+          当白银圣城的太阳金轮骤然停摆，卸下铁甲的骑士「玲」穿过冷雨、暮海与星湖，在旅途尽头拆开一封来自冬夜的来信。
+        </p>
+
+        <div class="start-cta-row">
+          <button class="btn-primary" id="continueBtn" type="button" style="display:none;">继续旅程</button>
+          <button class="btn-primary" id="newGameBtn" type="button">开启旅程</button>
+        </div>
+
+        <div class="start-links">
+          <button class="btn-link" id="rewatchPrologueBtn" type="button">▶ 重温序章</button>
+          <button class="btn-link" id="startSkipBtn" type="button">直达长信 →</button>
+          <button class="btn-link" id="demoUnlockBtn" type="button" title="解锁全部章节与幕次以便自由试玩">试玩全章</button>
+          <button class="btn-link" id="resetSaveBtn" type="button" style="display:none;">清空存档</button>
+        </div>
+      </div>
+
+      <aside class="cover-journey-panel" aria-label="旅途星轨">
+        <div class="journey-panel-head">✦ 旅途星轨 · STARLAKE CHRONICLE</div>
+        <div class="journey-timeline" id="chapterGrid"></div>
+        <div class="start-meta-row" id="startMarksRow"></div>
+      </aside>
+    </div>
+
+    <div class="controls-hint">
+      A/D 移动 · Space 跳跃 · Shift/K/右键 主技能 · F/J 副技能 · E 共鸣与指令 · R 归位 · Esc 指南
+    </div>
+  </section>
+
+  <!-- 纯电影感序章短片《白银纪元的黄昏》覆盖层（2.35:1 宽银幕黑边 + 无方框柔光字幕） -->
+  <section id="prologueOverlay" aria-label="电影序章">
+    <div class="prologue-bar prologue-bar-top" aria-hidden="true"></div>
+    <div id="prologueSceneTag"></div>
+    <button type="button" id="prologueSkipBtn">跳过序章 ›</button>
+    <div id="prologueTitleCard" aria-hidden="true">
+      <div class="prologue-title-sub">划痕、潮汐与此刻 · 2026</div>
+      <h1 class="prologue-title-main">星湖来信</h1>
+    </div>
+    <div class="prologue-subtitle-wrap">
+      <p id="prologueSubtitle"></p>
+      <div id="prologueHint">✦ 点击继续</div>
+    </div>
+    <div class="prologue-bar prologue-bar-bottom" aria-hidden="true"></div>
+  </section>
+
+  <!-- 序幕故事卡（每幕手动点击或按空格继续） -->
+  <div id="actCurtain" role="dialog" aria-modal="true" aria-labelledby="curtainTitle">
+    <div class="curtain-shell">
+      <div class="curtain-line"></div>
+      <div class="curtain-sub" id="curtainSub">CHAPTER I · ACT I</div>
+      <h2 class="curtain-title" id="curtainTitle">第一章 · 幕一</h2>
+      <p class="curtain-story" id="curtainStory"></p>
+      <div class="curtain-question" id="curtainQuestion"></div>
+      <div class="curtain-line"></div>
+      <button type="button" class="curtain-continue" id="curtainContinueBtn">点击画面 或 按空格 继续旅程 →</button>
+    </div>
+  </div>
+
+  <!-- 第三章第四幕：保留的极简玻璃态「自我塑形 · 星徽命名卡」 -->
+  <div id="sculptModal" role="dialog" aria-modal="true" aria-labelledby="sculptTitle">
+    <div class="modal-card sculpt-card">
+      <div class="sculpt-kicker">BECOMING · 星徽命名仪式</div>
+      <h2 class="sculpt-title" id="sculptTitle">刻下属于你的 2026 星徽</h2>
+      <p class="sculpt-desc">选择或输入 2～8 字关键词，将实时生成星座并印在长文扉页。</p>
+
+      <div class="sculpt-preview-wrap">
+        <svg id="sculptConstellationSvg" viewBox="0 0 220 140" class="constellation-svg" aria-hidden="true"></svg>
+        <div class="sculpt-word-badge" id="sculptWordPreview">当下</div>
+      </div>
+
+      <div class="sculpt-chips" id="sculptChips"></div>
+
+      <div class="sculpt-custom-row">
+        <input
+          type="text"
+          id="sculptCustomInput"
+          maxlength="8"
+          placeholder="自定义关键词（2～8字）"
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="sculpt-actions">
+        <button class="btn-primary" id="confirmSculptBtn" type="button">✦ 铭刻星徽 · 三影合一</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 微光墨韵记忆回响二选一对话框（打字机逐字流淌 + 回响停顿） -->
+  <aside id="choiceOverlay" role="dialog" aria-modal="true" aria-labelledby="choiceKicker">
+    <div class="choice-landmark-badge" id="choiceLandmarkBadge">✦ 建筑共鸣</div>
+    <div class="choice-kicker" id="choiceKicker"></div>
+    <p class="choice-scene" id="choiceScene"></p>
+    <div class="choice-question" id="choiceQuestion"></div>
+    <div class="choice-row" id="choiceRow"></div>
+    <div class="choice-echo-box" id="choiceEchoBox" style="display:none;">
+      <div class="choice-echo-tag" id="choiceEchoTag"></div>
+      <p class="choice-echo-text" id="choiceEchoText"></p>
+      <div class="choice-echo-note">✦ 这份回应已收进你的年度回响</div>
+      <button type="button" class="choice-continue-btn" id="choiceContinueBtn">按空格 或 点击继续前行 →</button>
+    </div>
+  </aside>
+
+  <!-- 旅途拾遗弹窗（手动查看已收录的拾遗） -->
+  <div id="insightsModal" role="dialog" aria-modal="true" aria-labelledby="insightsModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="insightsModalTitle">✦ 旅途拾遗</div>
+          <div class="modal-sub">靠近沿途地标建筑长按 E 共鸣并做出回应即可收录</div>
+        </div>
+        <button class="hud-btn" id="closeInsightsBtn" type="button">关闭</button>
+      </div>
+      <div id="insightsList"></div>
+    </div>
+  </div>
+
+  <!-- 操作指南 / 暂停弹窗 -->
+  <div id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+    <div class="modal-card help-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="helpModalTitle">✦ 操作指南与暂停</div>
+          <div class="modal-sub" id="helpChapterLabel">第一章 · 逆流之塔</div>
+        </div>
+        <button class="hud-btn" id="closeHelpBtn" type="button">继续游玩</button>
+      </div>
+      <div class="help-grid">
+        <div class="help-row"><kbd>A / D</kbd> 或 <kbd>← / →</kbd><span>左右移动 / 摆荡荡力</span></div>
+        <div class="help-row"><kbd>Space（空格）</kbd><span>跳跃 / 脱绳抛射 / 推进对话与序幕</span></div>
+        <div class="help-row"><kbd>Shift</kbd> / <kbd>K</kbd> / <kbd>右键</kbd><span>主技能：水平冲刺(晶核自动吸附) · 摆荡 · 翻转</span></div>
+        <div class="help-row"><kbd>F</kbd> / <kbd>J</kbd><span>副技能：共鸣折射（二章）· 视界翻转（三章）</span></div>
+        <div class="help-row"><kbd>E</kbd><span>靠近沿途地标<strong>长按</strong>共鸣 · 二章轻按派发光灵 · 三章里世界轻按击碎低语</span></div>
+        <div class="help-row"><kbd>R</kbd><span>轻柔归位至最近驻足处</span></div>
+      </div>
+      <div class="help-grid-touch">
+        <div class="help-row"><kbd>方向垫</kbd><span>按住左 / 右半区移动，手指滑过中线即可无缝换向</span></div>
+        <div class="help-row"><kbd>跳</kbd><span>跳跃 · 长按跳得更高 · 二章摆荡时点按脱绳抛射</span></div>
+        <div class="help-row"><kbd>冲刺 / 摆荡 / 翻转</kbd><span>主技能键，每章名称随章节变化 · 靠近晶核自动吸附弹升</span></div>
+        <div class="help-row"><kbd>折射</kbd><span>二章副技能：点按释放一圈共鸣折射波</span></div>
+        <div class="help-row"><kbd>共鸣 / 派发</kbd><span>靠近沿途地标<strong>长按</strong>共鸣 · 二章点按派发 / 召回光灵 · 三章里世界点按击碎低语</span></div>
+      </div>
+      <div class="help-tip" id="helpChapterTip"></div>
+      <div class="help-actions">
+        <button class="btn-secondary" id="gfxQualityBtn" type="button">画质：电影光影</button>
+        <button class="btn-secondary" id="helpRespawnBtn" type="button">回到检查点</button>
+        <button class="btn-secondary" id="helpBackTitleBtn" type="button">返回星湖封面</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 移动端人体工学触控按键（一体滑动方向垫 + 拇指扇形动作组） -->
+  <div id="touchControls" aria-label="触控操作区">
+    <div class="touch-move-pad" id="touchMovePad" aria-label="滑动方向垫">
+      <span class="pad-arrow pad-left" id="padLeftArrow">◀</span>
+      <span class="pad-divider"></span>
+      <span class="pad-arrow pad-right" id="padRightArrow">▶</span>
+    </div>
+    <div class="touch-action-cluster" aria-label="动作按键区">
+      <button class="touch-btn touch-btn-interact small-text" id="btnInteract" type="button">共鸣</button>
+      <button class="touch-btn touch-btn-skill2 small-text" id="btnSkill2" type="button" style="display:none;">折射</button>
+      <button class="touch-btn touch-btn-skill1 small-text" id="btnSkill1" type="button">冲刺</button>
+      <button class="touch-btn touch-btn-jump" id="btnJump" type="button" aria-label="跳跃">跳</button>
+    </div>
+  </div>
+
+  <!-- 终章灯塔打坐后自主拆信按钮 -->
+  <button type="button" id="openLetterBtn" aria-label="拆开未来的来信">✦ 拆开未来的来信</button>
+
+  <!-- 博客级年度长文阅读器（保留三主题与字号调节） -->
+  <section id="articleView" class="theme-night" aria-label="年度长文阅读器">
+    <div class="reader-progress-track">
+      <div class="reader-progress-bar" id="readerProgressBar"></div>
+    </div>
+    <div class="reader-topbar">
+      <button class="theme-btn" id="backToMenuBtn" type="button">← 返回星湖封面</button>
+      <div class="reader-controls">
+        <div class="font-switcher" aria-label="字号调节">
+          <button class="theme-btn" data-size="size-sm" type="button">A-</button>
+          <button class="theme-btn active" data-size="size-md" type="button">A</button>
+          <button class="theme-btn" data-size="size-lg" type="button">A+</button>
+        </div>
+        <div class="theme-switcher" aria-label="护眼主题">
+          <button class="theme-btn active" data-theme="theme-night" type="button">暗夜</button>
+          <button class="theme-btn" data-theme="theme-paper" type="button">暖纸</button>
+          <button class="theme-btn" data-theme="theme-day" type="button">日间</button>
+        </div>
+      </div>
+    </div>
+    <article class="article-container size-md" id="articleContainer"></article>
+  </section>
+
+  <!-- 经典脚本按序加载（100% 兼容直接双击 file:// 与静态博客部署） -->
+  <script src="js/story-config.js"></script>
+  <script src="js/save.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/diegetic.js"></script>
+  <script src="js/chapters/ch1-tower.js"></script>
+  <script src="js/chapters/ch2-sea.js"></script>
+  <script src="js/chapters/ch3-lake.js"></script>
+  <script src="js/chapters/ch4-epilogue.js"></script>
+  <script src="js/core-renderer.js"></script>
+  <script src="js/prologue.js"></script>
+  <script src="js/asset-loader.js"></script>
+  <script src="js/webgl-postfx.js"></script>
+  <script src="js/core-engine.js"></script>
+</body>
+</html>

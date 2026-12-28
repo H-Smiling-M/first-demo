@@ -1,0 +1,27 @@
+---
+import { SITE, url } from "../consts";
+
+const path = Astro.url.pathname;
+const isActive = (href: string) => {
+  const full = url(href);
+  return href === "/" ? path === full : path === full || path.startsWith(full);
+};
+---
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href={url("/")} aria-label={`${SITE.title} 首页`}>
+      <span class="brand-star" aria-hidden="true">✦</span>
+      <span class="brand-name">{SITE.title}</span>
+    </a>
+    <nav class="site-nav" aria-label="主导航">
+      {
+        SITE.nav.map((item) => (
+          <a href={url(item.href)} class:list={["nav-link", { active: isActive(item.href) }]}>
+            {item.label}
+          </a>
+        ))
+      }
+    </nav>
+  </div>
+</header>

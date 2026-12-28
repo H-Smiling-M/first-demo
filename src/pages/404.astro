@@ -1,0 +1,14 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { url } from "../consts";
+---
+
+<BaseLayout title="页面躲进夜色里了">
+  <div class="wrap page-head notfound">
+    <p class="page-kicker">✦ 404</p>
+    <h1 class="page-title">这一页躲进夜色里了</h1>
+    <div class="orn-divider" aria-hidden="true">✦</div>
+    <p class="page-desc">你要找的页面不存在，或者已经被星星藏起来了。</p>
+    <a class="btn btn-primary" href={url("/")}>回到首页</a>
+  </div>
+</BaseLayout>

@@ -1,0 +1,29 @@
+---
+import { url } from "../consts";
+
+interface Props {
+  post: any;
+}
+const { post } = Astro.props;
+const date = post.data.pubDate.toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+---
+
+<article class="post-card">
+  <a class="post-card-link" href={url(`/blog/${post.id}/`)}>
+    <div class="post-card-meta">
+      <span class="post-card-meta-left">
+        {post.data.author && (
+          <>
+            <span class="post-card-author">文 / {post.data.author}</span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
+        <time datetime={post.data.pubDate.toISOString()}>{date}</time>
+      </span>
+      {post.data.tags.length > 0 && <span class="post-card-tags">{post.data.tags.map((t: string) => `#${t}`).join(" ")}</span>}
+    </div>
+    <h3 class="post-card-title">{post.data.title}</h3>
+    <p class="post-card-desc">{post.data.description}</p>
+    <span class="post-card-more">阅读全文 <span aria-hidden="true">→</span></span>
+  </a>
+</article>
