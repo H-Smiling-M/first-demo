@@ -85,6 +85,31 @@ public/
   games/starlake/        《星湖来信》运行时（index.html、styles.css、js/、assets/art、assets/bgm）
 ```
 
+## 国内访问（Cloudflare Pages 镜像 / EdgeOne Pages）
+
+GitHub Pages 在国内访问不稳定，同一份仓库可以再部署一份到国内能直连的平台，两者互不影响。
+
+**`BASE_PATH` 环境变量**：`astro.config.mjs` 默认 `base = "/first-demo/"`（GitHub Pages 项目站点用）；根域名平台（Cloudflare Pages、EdgeOne Pages 等）在平台里设置环境变量 `BASE_PATH=/`，构建时自动输出根路径链接。
+
+### Cloudflare Pages（免费、免备案、推荐先用）
+
+1. 打开 https://dash.cloudflare.com 注册/登录 → 左侧 **Workers & Pages** → **Create** → **Pages** → **Connect to Git**
+2. 授权 GitHub，选择仓库 `H-Smiling-M/first-demo`
+3. Project name 填 `starlake-notes`（决定访问域名 `starlake-notes.pages.dev`）→ Production branch 选 `main`
+4. Framework preset 选 `Astro`；Build command 填 `npm run build`；Build output directory 填 `dist`
+5. 展开 **Environment variables**，添加 `BASE_PATH` = `/`
+6. **Save and Deploy** → 构建成功后访问 `https://<project>.pages.dev/`
+7. 以后 `git push` 到 `main`，Cloudflare 自动重新构建发布
+
+### EdgeOne Pages（腾讯云，想用中国大陆节点时）
+
+1. 打开 https://console.cloud.tencent.com/edgeone → 左侧 **Pages 服务** → 开通 → 绑定 GitHub → 选择本仓库
+2. 构建命令 `npm run build`，输出目录 `dist`，环境变量 `BASE_PATH=/`
+3. 加速区域选「全球可用区（含中国大陆）」
+4. 注意：默认二级域名在该加速区域下只有 3 小时预览；长期使用需绑定在工信部**已备案**的自有域名（Settings 里按提示加 CNAME）。不备案可选「全球可用区（不含中国大陆）」，走境外节点、速度一般。
+
+---
+
 ## 上线到 GitHub Pages
 
 仓库里已经放好自动部署工作流 `.github/workflows/deploy.yml`：推送到 `main` 分支后，GitHub Actions 会自动 `npm ci && npm run build` 并把 `dist/` 发布到 Pages。
